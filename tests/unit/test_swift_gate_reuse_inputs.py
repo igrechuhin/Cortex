@@ -17,6 +17,14 @@ from cortex.tools.execution.pre_commit_swift_symlink_inputs import (
     _creation_stamp,  # pyright: ignore[reportPrivateUsage]
     _read_target_digest,  # pyright: ignore[reportPrivateUsage]
 )
+from cortex.tools.execution.pre_commit_test_reuse_inputs import (
+    _runtime_identity,  # pyright: ignore[reportPrivateUsage]
+)
+from cortex.tools.execution.pre_commit_workspace import (
+    LEASE_FD_ENV,
+    LEASE_OWNER_ENV,
+    LEASE_REQUEST_ENV,
+)
 from cortex.tools.execution.session_paths import session_dir
 
 
@@ -82,6 +90,35 @@ def test_reuse_requires_identical_proven_inputs(
     assert observed != original
     if change in {"mixed-index", "git-error"}:
         assert observed is None
+
+
+def _unchanged_toolchain(_root: Path, *_argv: str) -> bytes:
+    return b"stable Swift toolchain"
+
+
+def test_reconnect_excludes_lease_and_telemetry_but_keeps_runner_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new connection must still prove the same Swift runner configuration."""
+    monkeypatch.setattr(inputs.sys, "platform", "darwin")
+    monkeypatch.setattr(inputs, "_command", _unchanged_toolchain)
+    operational = (
+        LEASE_FD_ENV,
+        LEASE_OWNER_ENV,
+        LEASE_REQUEST_ENV,
+        "CORTEX_SESSION_ID",
+    )
+    for name in operational:
+        monkeypatch.setenv(name, "previous")
+    monkeypatch.setenv("SWIFT_TEST_ALLOW_METAL", "0")
+    original = _runtime_identity(tmp_path)
+
+    for name in operational:
+        monkeypatch.setenv(name, "reconnected")
+
+    assert _runtime_identity(tmp_path) == original
+    monkeypatch.setenv("SWIFT_TEST_ALLOW_METAL", "1")
+    assert _runtime_identity(tmp_path) != original
 
 
 def test_unstaged_source_and_declared_metadata_transition(

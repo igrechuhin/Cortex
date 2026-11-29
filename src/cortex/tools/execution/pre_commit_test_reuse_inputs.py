@@ -15,14 +15,21 @@ from cortex.tools.execution.pre_commit_swift_symlink_inputs import (
     SWIFT_SYMLINK_CACHE_FILENAME,
     TrustedSymlinkInputs,
 )
+from cortex.tools.execution.pre_commit_workspace import (
+    LEASE_FD_ENV,
+    LEASE_OWNER_ENV,
+    LEASE_REQUEST_ENV,
+)
 
 # AI: Only passive Cortex output agreed by the project can be excluded. Never
 # infer that a Markdown file, or even a Cortex-owned file, is not a test input.
 _OPERATIONS_LOG = ".cortex/memory-bank/log.md"
 _SESSION_PREFIX = ".cortex/.session/"
 _GENERATED_BUILD_NAMES = frozenset({".DS_Store", ".build/"})
+# AI: A reconnect rotates the lease identity and telemetry session. The
+# receipt and workspace checks independently verify ownership and the run.
 _IGNORED_WORKER_ENV = frozenset(
-    {"CORTEX_QUALITY_LEASE_FD", "CORTEX_QUALITY_LEASE_REQUEST"}
+    {LEASE_FD_ENV, LEASE_OWNER_ENV, LEASE_REQUEST_ENV, "CORTEX_SESSION_ID"}
 )
 _MAX_FILE_BYTES = 64 * 1024 * 1024
 _MAX_INPUT_BYTES = 512 * 1024 * 1024
