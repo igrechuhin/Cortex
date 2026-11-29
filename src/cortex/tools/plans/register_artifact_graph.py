@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import re
+from codecs import BOM_UTF8
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from cortex.core.artifact_graph import (
     ArtifactGraph,
+    PlanNode,
     compute_artifact_graph,
-    list_plan_slug_paths,
     plan_slug_in_dependency_cycle,
-    register_plan_file_status_from_graph,
 )
 from cortex.core.constants import MemoryBankFile
 from cortex.core.context_logging import MCPContext, log_client
@@ -20,13 +20,16 @@ from cortex.core.file_system import FileSystemManager
 from cortex.core.models import PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.core.plan_metadata import (
+    PlanStatusMetadata,
     read_plan_status_metadata,
     resolve_plan_status_token,
 )
+from cortex.memory.wal import WalOperation
 from cortex.tools.plans.completion_transaction_io import hash_text
+from cortex.tools.plans.entries_io import write_roadmap_file_locked
 from cortex.tools.plans.register_helpers import (
     create_register_error_result,
-    has_explicit_plan_block,
+    replace_live_roadmap_status,
 )
 
 _FM_STATUS_RE = re.compile(r"^status\s*:\s*.*$", re.MULTILINE | re.IGNORECASE)
@@ -34,7 +37,7 @@ _FM_STATUS_RE = re.compile(r"^status\s*:\s*.*$", re.MULTILINE | re.IGNORECASE)
 
 def replace_plan_frontmatter_status(content: str, new_status: PlanStatus) -> str:
     """Set exactly one canonical ``status`` in the first YAML frontmatter block."""
-    if not content.startswith("---"):
+    if not content.removeprefix(BOM_UTF8.decode()).startswith("---"):
         return f"---\nstatus: {new_status.value}\n---\n\n{content}"
     lines = content.splitlines(keepends=True)
     end: int | None = None
@@ -46,7 +49,8 @@ def replace_plan_frontmatter_status(content: str, new_status: PlanStatus) -> str
         return content
     frontmatter = lines[1:end]
     tail = "".join(lines[end + 1 :])
-    replacement = f"status: {new_status.value}\n"
+    newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
+    replacement = f"status: {new_status.value}{newline}"
     updated: list[str] = []
     inserted = False
     for line in frontmatter:
@@ -58,7 +62,7 @@ def replace_plan_frontmatter_status(content: str, new_status: PlanStatus) -> str
         updated.append(line)
     if not inserted:
         updated.append(replacement)
-    return "---\n" + "".join(updated) + lines[end] + tail
+    return lines[0] + "".join(updated) + lines[end] + tail
 
 
 def _format_cycle_detail(slug: str, graph: ArtifactGraph) -> str:
@@ -115,104 +119,60 @@ async def validate_register_artifact_graph_for_plan(
     return None
 
 
-def _graph_and_slug_for_plan_file(
-    root: Path, plan_path: Path
-) -> tuple[ArtifactGraph, str] | None:
+def _registration_node(root: Path, plan_path: Path) -> PlanNode | None:
     plans_dir = get_cortex_path(root, CortexResourceType.PLANS)
-    if not plans_dir.is_dir():
+    node = compute_artifact_graph(plans_dir).nodes.get(plan_path.stem)
+    if node is None or node.archived or plans_dir / node.relative_path != plan_path:
         return None
-    graph = compute_artifact_graph(plans_dir)
-    slug = plan_path.stem
-    if slug not in graph.nodes:
-        return None
-    return graph, slug
+    return node
 
 
-def _dependency_resync_status(
-    slug: str, graph: ArtifactGraph, current: PlanStatus
-) -> PlanStatus:
-    # AI: Match register defaults for never-blocked plans; promote BLOCKED→READY when deps clear.
-    if current in {PlanStatus.DONE, PlanStatus.IN_PROGRESS, PlanStatus.CANCELLED}:
-        return current
-    node = graph.nodes.get(slug)
-    if node is None:
-        return current
-    if current == PlanStatus.BLOCKED and not node.depends_on:
-        return current
-    if plan_slug_in_dependency_cycle(slug, graph):
-        return PlanStatus.BLOCKED
-    if node.blocked_by:
-        return PlanStatus.BLOCKED
-    if current == PlanStatus.BLOCKED and node.depends_on:
-        return PlanStatus.READY
-    if current == PlanStatus.READY:
-        return PlanStatus.READY
-    return PlanStatus.PENDING
+async def _write_resync_roadmap(
+    root: Path, path: Path, before: str, after: str
+) -> None:
+    if before == after:
+        return
+    error = await write_roadmap_file_locked(
+        path,
+        after,
+        root,
+        wal_operation=WalOperation.WRITE,
+        expected_content=before,
+        repair_content=False,
+    )
+    if error:
+        raise ValueError(error)
 
 
-async def _persist_resynced_plan_status(
+async def _persist_resynced_status(
     root: Path,
     path: Path,
     raw: str,
     target: PlanStatus,
-    ctx: MCPContext | None,
-) -> bool:
-    """Persist a dependency transition only from the observed plan revision."""
-    updated = replace_plan_frontmatter_status(raw, target)
+    roadmap_path: Path,
+) -> None:
+    try:
+        roadmap = roadmap_path.read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        roadmap = ""
+    projected = replace_live_roadmap_status(
+        roadmap, path.relative_to(root).as_posix(), target
+    )
+    metadata = read_plan_status_metadata(raw)
+    updated = (
+        raw
+        if metadata.status == target
+        else replace_plan_frontmatter_status(raw, target)
+    )
+    await _write_resync_roadmap(root, roadmap_path, roadmap, projected)
     try:
         await persist_registered_status(root, path, raw, updated)
-        return updated != raw
     except (OSError, ValueError, FileLockTimeoutError) as exc:
-        await log_client(
-            ctx, "error", f"completion resync: could not write {path}: {exc}"
-        )
-        return False
-
-
-def _should_preserve_operator_block(
-    completed_slug: str | None,
-    dependencies: list[str],
-    roadmap: str,
-    relative: Path,
-) -> bool:
-    # AI: Legacy dependency-only roadmap rows also used plain BLOCKED.
-    return completed_slug not in dependencies and has_explicit_plan_block(
-        roadmap, relative.as_posix()
-    )
-
-
-async def _apply_one_plan_resync_after_completion(
-    root: Path,
-    slug: str,
-    path: Path,
-    graph: ArtifactGraph,
-    roadmap: str,
-    completed_slug: str | None,
-    ctx: MCPContext | None,
-) -> bool:
-    """Resync dependency blocks without clearing an explicit roadmap block."""
-    try:
-        raw = path.read_bytes().decode("utf-8")
-        metadata = read_plan_status_metadata(raw)
-        if not metadata.recognized:
-            return False
-        target = _dependency_resync_status(slug, graph, metadata.status)
-        if target == metadata.status:
-            return False
-        promoted = metadata.status == PlanStatus.BLOCKED and target == PlanStatus.READY
-        if promoted:
-            dependencies = graph.nodes[slug].depends_on
-            if _should_preserve_operator_block(
-                completed_slug, dependencies, roadmap, path.relative_to(root)
-            ):
-                return False
-    except (OSError, ValueError) as exc:
-        await log_client(
-            ctx, "warning", f"completion resync: could not verify {path}: {exc}"
-        )
-        return False
-    wrote = await _persist_resynced_plan_status(root, path, raw, target, ctx)
-    return promoted and wrote
+        try:
+            await _write_resync_roadmap(root, roadmap_path, projected, roadmap)
+        except ValueError as rollback_error:
+            raise ValueError(f"Roadmap rollback failed: {rollback_error}") from exc
+        raise
 
 
 async def _resync_from_roadmap(
@@ -222,21 +182,28 @@ async def _resync_from_roadmap(
     completed_slug: str | None,
     ctx: MCPContext | None,
 ) -> int:
-    try:
-        roadmap = roadmap_path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        roadmap = ""
-    except (OSError, UnicodeError) as exc:
-        await log_client(
-            ctx, "warning", f"completion resync: unreadable roadmap: {exc}"
-        )
-        return 0
-    graph = compute_artifact_graph(plans_dir, include_archive=True)
+    graph = compute_artifact_graph(plans_dir)
     unblocked = 0
-    for slug, path in list_plan_slug_paths(plans_dir, include_archive=False):
-        if await _apply_one_plan_resync_after_completion(
-            root, slug, path, graph, roadmap, completed_slug, ctx
-        ):
+    for node in graph.nodes.values():
+        if node.archived or not node.status_recognized:
+            continue
+        if completed_slug is not None and completed_slug not in node.depends_on:
+            continue
+        if node.status == PlanStatus.IN_PROGRESS and not node.operator_hold:
+            continue
+        target = node.effective_status
+        if target not in {PlanStatus.BLOCKED, PlanStatus.READY}:
+            continue
+        path = plans_dir / node.relative_path
+        try:
+            raw = path.read_bytes().decode("utf-8")
+            if read_plan_status_metadata(raw).status != node.status:
+                continue
+            await _persist_resynced_status(root, path, raw, target, roadmap_path)
+        except (OSError, ValueError, FileLockTimeoutError) as exc:
+            await log_client(ctx, "warning", f"completion resync: {path}: {exc}")
+            continue
+        if node.status == PlanStatus.BLOCKED and target == PlanStatus.READY:
             unblocked += 1
     return unblocked
 
@@ -247,7 +214,7 @@ async def sync_plan_dependency_statuses_after_completion(
     *,
     completed_slug: str | None = None,
 ) -> int:
-    """Recompute dependency-driven statuses, preserving explicit roadmap blocks."""
+    """Recompute dependency-driven statuses, preserving verified operator holds."""
     plans_dir = get_cortex_path(root, CortexResourceType.PLANS)
     if not plans_dir.is_dir():
         return 0
@@ -271,48 +238,51 @@ async def sync_plan_dependency_statuses_after_completion(
         await manager.release_lock(lock)
 
 
-def _dependency_registration_status(root: Path, plan_path: Path, requested: str) -> str:
-    resolved = _graph_and_slug_for_plan_file(root, plan_path)
-    if resolved is None:
-        return requested
-    graph, slug = resolved
-    proposed = register_plan_file_status_from_graph(
-        clarification_blocked=requested.strip().upper() == "BLOCKED",
-        graph=graph,
-        slug=slug,
-    )
-    return proposed.value if proposed == PlanStatus.BLOCKED else requested
+def _registration_metadata(raw: str) -> PlanStatusMetadata:
+    metadata = read_plan_status_metadata(raw)
+    if metadata.conflicting:
+        raise ValueError(
+            "Conflicting plan statuses; resolve metadata before registration"
+        )
+    if metadata.status == PlanStatus.DONE:
+        raise ValueError(
+            "Completed plans cannot be registered in roadmap; use activeContext.md"
+        )
+    if metadata.status == PlanStatus.CANCELLED:
+        raise ValueError("Cancelled plans cannot be registered in roadmap")
+    return metadata
 
 
 def resolve_registration_status(
     root: Path, plan_path: Path | None, requested: str
 ) -> tuple[str, str | None]:
     """Resolve one effective row/frontmatter status from the original plan read."""
+    requested_status = resolve_plan_status_token(requested)
     if plan_path is None or not plan_path.is_file():
+        if requested_status == PlanStatus.BLOCKED:
+            raise ValueError(
+                "BLOCKED requires a verified plan hold or unmet dependency"
+            )
         return requested, None
     raw = plan_path.read_bytes().decode("utf-8")
-    metadata = read_plan_status_metadata(raw)
-    if metadata.conflicting:
-        raise ValueError(
-            "Conflicting plan statuses; resolve metadata before registration"
-        )
-    if metadata.recognized and metadata.status == PlanStatus.DONE:
-        raise ValueError(
-            "Completed plans cannot be registered in roadmap; use activeContext.md"
-        )
-    if metadata.status == PlanStatus.CANCELLED:
-        raise ValueError("Cancelled plans cannot be registered in roadmap")
+    metadata = _registration_metadata(raw)
+    node = _registration_node(root, plan_path)
+    effective = node.effective_status if node is not None else PlanStatus.PENDING
+    if requested_status == PlanStatus.BLOCKED and effective != PlanStatus.BLOCKED:
+        raise ValueError("BLOCKED requires a verified plan hold or unmet dependency")
     if not metadata.recognized and metadata.raw_token is not None:
         return metadata.raw_token, raw
-    if metadata.status in {
-        PlanStatus.IN_PROGRESS,
-        PlanStatus.READY,
-        PlanStatus.BLOCKED,
-    }:
-        if resolve_plan_status_token(requested) == metadata.status:
+    if (
+        node is not None
+        and not node.operator_hold
+        and metadata.status in {PlanStatus.IN_PROGRESS, PlanStatus.READY}
+    ):
+        effective = metadata.status
+    if effective in {PlanStatus.IN_PROGRESS, PlanStatus.READY, PlanStatus.BLOCKED}:
+        if requested_status == effective:
             return requested, raw
-        return metadata.status.value.replace("_", " "), raw
-    return _dependency_registration_status(root, plan_path, requested), raw
+        return effective.value.replace("_", " "), raw
+    return requested, raw
 
 
 async def sync_plan_frontmatter_status_after_register(

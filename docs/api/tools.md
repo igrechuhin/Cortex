@@ -1403,20 +1403,36 @@ against a live project.
 
 ---
 
-### plan(operation="mark_blocked")
+### Persistent plan holds and Do selection
 
-Explicitly moves an active plan from `READY` or `PENDING` to `BLOCKED` when
-its one canonical roadmap row already records an explicit `BLOCKED` decision.
-The operation preserves the roadmap, execution owner, and all other plan
-bytes. An existing matching `BLOCKED` plan is a no-op.
+`plan(operation="mark_blocked")` returns `POLICY_BLOCKED`. A durable manual
+hold comes from `/etc/cortex-plan-holds.json`, a JSON object mapping exact,
+canonical absolute paths to active plan files to nonempty reasons. For example:
 
-Pass the exact active-root `slug` without `.md`. The `content` field is a
-JSON object containing `expected_sha256` of the raw plan bytes, a nonempty
-`reason`, and the boolean `dry_run`. Preview before applying with the same
-digest. Stale, ambiguous, archived, terminal, or noncanonical plans are
-refused. All declared plan dependencies must already be satisfied.
-Dependency-only roadmap hints do not authorize this transition. Dependency
-resync after an unrelated plan completes preserves the operator block.
+```json
+{
+  "/path/to/repo/.cortex/plans/fiber.md": "Await operator review of the rollout"
+}
+```
+
+A host administrator installs or edits this file outside the agent session.
+Use a regular, root-owned file readable by the unprivileged Cortex server,
+typically mode `0644`. Its directory and ancestors must be root-owned and
+protected from writes by that server. Remove an entry to release its hold and
+remove retired entries before reusing a plan path.
+
+`plan(operation="graph")` reports verified reasons in `operator_holds` and
+includes the ordered `do_candidates` list. A stale `BLOCKED` row or
+frontmatter status has no effect on eligibility. After adding or removing a
+hold, use `plan(operation="register", status="PENDING", ...)` with the existing
+plan's title, description, section, and path to reconcile both files. The
+server resolves the effective status from the hold and dependencies. Completion
+also reconciles the plans that declare the completed dependency.
+
+For a temporary prerequisite, Do passes `content` as a JSON map from a
+skipped slug to its reason, for example `{"fiber":"Await source data"}`.
+This changes only `do_candidates` for the read. A fresh invocation starts with
+an empty map.
 
 ### plan(operation="repair_status")
 

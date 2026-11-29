@@ -1,233 +1,195 @@
-"""The active-plan block transition and its dependency graph consequences."""
+"""Operator holds, dependency resync, and Do's current-run exclusions."""
 
-import asyncio
 import hashlib
 import json
-import stat
 from pathlib import Path
-from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from cortex.core.artifact_graph import compute_artifact_graph
-from cortex.core.file_system import FileSystemManager
-from cortex.tools.plans.completion_transaction_io import completion_lock
+from cortex.core.operator_plan_holds import read_operator_plan_holds
 from cortex.tools.plans.plan import plan
+from cortex.tools.plans.plan_graph import PlanGraphResult
 from cortex.tools.plans.register_artifact_graph import (
     sync_plan_dependency_statuses_after_completion,
 )
-
-_READY = (
-    b"\xef\xbb\xbf---\r\ntitle: Fiber\r\nstatus : 'READY'  # keep comment\r\n"
-    b"execution: operator\r\ndepends_on: [base]\r\n---\r\n# Fiber\r\n\r\n"
-    b"Body has a status: READY witness.\r\n"
-)
-_BLOCKED = _READY.replace(b"'READY'", b"'BLOCKED'", 1)
-_ROW = "- **Fiber** - BLOCKED - External clock. Plan: .cortex/plans/fiber.md"
+from cortex.tools.plans.register_models import RegisterPlanResult
 
 
-def _seed(root: Path, row: str = _ROW, body: bytes = _READY) -> tuple[Path, Path]:
+def _seed(root: Path) -> tuple[Path, Path]:
     plans = root / ".cortex/plans"
     plans.mkdir(parents=True)
-    _ = (plans / "base.md").write_text("---\nstatus: DONE\n---\n# Base\n")
     target = plans / "fiber.md"
-    _ = target.write_bytes(body)
+    _ = target.write_bytes(
+        b"\xef\xbb\xbf---\r\ntitle: Fiber\r\nstatus: BLOCKED\r\n"
+        + b"depends_on: [base]\r\nexecution: agent\r\n---\r\n# Fiber\r\n"
+    )
+    _ = (plans / "base.md").write_text("---\nstatus: DONE\n---\n# Base\n")
+    _ = (plans / "next.md").write_text("---\nstatus: PENDING\n---\n# Next\n")
+    _ = (plans / "operator.md").write_text(
+        "---\nstatus: READY\nexecution: operator\n---\n# Operator\n"
+    )
     roadmap = root / ".cortex/memory-bank/roadmap.md"
     roadmap.parent.mkdir()
     _ = roadmap.write_text(
-        f"# Roadmap\n\n## Pending plans (from .cortex/plans)\n\n{row}\n"
+        "# Roadmap\n\n## Active Work (in progress)\n\n"
+        + "- **Fiber** - BLOCKED - Old reason. Plan: .cortex/plans/fiber.md\n"
+        + "- **Operator** - READY - External. Plan: .cortex/plans/operator.md\n\n"
+        + "## Pending plans (from .cortex/plans)\n\n"
+        + "- **Next** - PENDING - Next. Plan: .cortex/plans/next.md\n"
     )
     return target, roadmap
 
 
-async def _call(
-    root: Path, *, slug: str = "fiber", body: bytes = _READY, **overrides: object
-) -> dict[str, object]:
-    payload = {
-        "expected_sha256": hashlib.sha256(body).hexdigest(),
-        "reason": "Existing approved roadmap block",
-        "dry_run": False,
-        **overrides,
-    }
-    with (
-        patch(
-            "cortex.tools.plans.mark_blocked.get_or_resolve_project_root",
-            new_callable=AsyncMock,
-            return_value=str(root.resolve()),
-        ),
-        patch(
-            "cortex.core.mcp_stability_usage.get_current_managers",
-            return_value={},
-        ),
+async def _register(root: Path, status: str) -> RegisterPlanResult:
+    with patch(
+        "cortex.tools.plans.register.resolve_project_root_async",
+        new_callable=AsyncMock,
+        return_value=root,
     ):
-        return cast(
-            dict[str, object],
-            json.loads(
-                await plan(
-                    operation="mark_blocked", slug=slug, content=json.dumps(payload)
-                )
+        raw = await plan(
+            operation="register",
+            plan_title="Fiber",
+            description="Existing work",
+            plan_relative_path=".cortex/plans/fiber.md",
+            section="active_work",
+            status=status,
+        )
+    return RegisterPlanResult.model_validate_json(raw)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_agent_cannot_block_with_a_legacy_row_and_exact_hash(
+    tmp_path: Path, dry_run: bool
+) -> None:
+    target, roadmap = _seed(tmp_path)
+    before = target.read_bytes().replace(b"status: BLOCKED", b"status: READY")
+    _ = target.write_bytes(before)
+    roadmap_before = roadmap.read_bytes()
+    result = json.loads(
+        await plan(
+            operation="mark_blocked",
+            slug="fiber",
+            content=json.dumps(
+                {
+                    "expected_sha256": hashlib.sha256(before).hexdigest(),
+                    "reason": "The operator allegedly approved this",
+                    "dry_run": dry_run,
+                }
             ),
         )
+    )
+
+    assert result["code"] == "POLICY_BLOCKED"
+    assert result["mutation_performed"] is False
+    assert (await _register(tmp_path, "BLOCKED")).status == "error"
+    assert target.read_bytes() == before
+    assert roadmap.read_bytes() == roadmap_before
 
 
 @pytest.mark.asyncio
-async def test_preview_apply_and_retry_reconcile_graph(tmp_path: Path) -> None:
+async def test_completion_resolves_old_block_in_plan_and_roadmap(
+    tmp_path: Path,
+) -> None:
     target, roadmap = _seed(tmp_path)
-    target.chmod(0o640)
-    before = roadmap.read_bytes()
-    preview = await _call(tmp_path, dry_run=True)
-    assert preview["status"] == "success", preview
-    assert preview["mutation_performed"] is False
-    assert preview["after_sha256"] == hashlib.sha256(_BLOCKED).hexdigest()
-    assert target.read_bytes() == _READY
+    before = target.read_bytes()
+
+    assert (
+        await sync_plan_dependency_statuses_after_completion(
+            tmp_path, None, completed_slug="base"
+        )
+        == 1
+    )
+
+    assert target.read_bytes() == before.replace(b"status: BLOCKED", b"status: READY")
+    assert "- **Fiber** - READY - Old reason." in roadmap.read_text()
     assert "fiber" in compute_artifact_graph(target.parent).ready
 
-    applied = await _call(tmp_path)
-    assert applied["previous_status"] == "READY"
-    assert applied["new_status"] == "BLOCKED"
-    assert applied["mutation_performed"] is True
-    assert target.read_bytes() == _BLOCKED
-    assert stat.S_IMODE(target.stat().st_mode) == 0o640
-    assert roadmap.read_bytes() == before
-    graph = compute_artifact_graph(target.parent)
-    assert "fiber" not in graph.ready
-    assert "fiber" in graph.blocked
-
-    retry = await _call(tmp_path, body=_BLOCKED)
-    assert retry["status"] == "success"
-    assert retry["mutation_performed"] is False
-    assert target.read_bytes() == _BLOCKED
-
 
 @pytest.mark.asyncio
-async def test_pending_applies_only_after_completion_releases_its_lock(
-    tmp_path: Path,
-) -> None:
-    body = _READY.replace(b"'READY'", b"'PENDING'", 1)
-    target, _ = _seed(tmp_path, body=body)
-    async with completion_lock(tmp_path):
-        task = asyncio.create_task(_call(tmp_path, body=body))
-        await asyncio.sleep(0)
-        assert not task.done()
-        assert target.read_bytes() == body
-    result = await task
-    assert result["previous_status"] == "PENDING"
-    assert result["new_status"] == "BLOCKED"
-    assert target.read_bytes() == _BLOCKED
+async def test_approved_hold_survives_completion(tmp_path: Path) -> None:
+    target, roadmap = _seed(tmp_path)
+    base = target.parent / "base.md"
+    _ = base.write_text("---\nstatus: PENDING\n---\n# Base\n")
+    _ = target.write_bytes(target.read_bytes().replace(b"BLOCKED", b"READY"))
+    policy = json.dumps({str(target.resolve()): "Wait for owner review"}).encode()
 
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "row",
-    [
-        _ROW.replace(" - BLOCKED - ", " - READY - "),
-        _ROW + "\n" + _ROW,
-        _ROW + " _(BLOCKED by: base)_",
-        "~~~markdown\n" + _ROW + "\n~~~",
-        "## Historical Operator Decisions\n\n" + _ROW,
-    ],
-)
-async def test_requires_one_explicit_canonical_roadmap_row(
-    tmp_path: Path, row: str
-) -> None:
-    target, roadmap = _seed(tmp_path, row)
-    before = roadmap.read_bytes()
-    result = await _call(tmp_path)
-    assert result["status"] == "error", result
-    assert result["mutation_performed"] is False
-    assert target.read_bytes() == _READY
-    assert roadmap.read_bytes() == before
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("expected_sha256", "reason"),
-    [("0" * 64, "Known block"), (hashlib.sha256(_READY).hexdigest(), " ")],
-)
-async def test_stale_hash_and_blank_reason_refuse(
-    tmp_path: Path, expected_sha256: str, reason: str
-) -> None:
-    target, _ = _seed(tmp_path)
-    result = await _call(tmp_path, expected_sha256=expected_sha256, reason=reason)
-    assert result["status"] == "error"
-    assert result["mutation_performed"] is False
-    assert target.read_bytes() == _READY
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "token", [b"DONE", b"CANCELLED", b"IN_PROGRESS", b"READY'\r\nstatus: READY"]
-)
-async def test_invalid_status_is_nonmutating(tmp_path: Path, token: bytes) -> None:
-    body = _READY.replace(b"READY", token, 1)
-    target, _ = _seed(tmp_path, body=body)
-    result = await _call(tmp_path, body=body)
-    assert result["status"] == "error"
-    assert result["mutation_performed"] is False
-    assert target.read_bytes() == body
-
-
-@pytest.mark.asyncio
-async def test_rejects_unsafe_path_and_duplicate_identity(tmp_path: Path) -> None:
-    target, _ = _seed(tmp_path)
-    archived = target.parent / "archive" / target.name
-    archived.parent.mkdir()
-    _ = archived.write_bytes(_READY)
-    for slug in ("../fiber", "fiber.md", "fiber"):
-        result = await _call(tmp_path, slug=slug)
-        assert result["status"] == "error"
-        assert result["mutation_performed"] is False
-    assert target.read_bytes() == archived.read_bytes() == _READY
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("suffix", "completed_slug", "expected"),
-    [("", "unrelated", 0), ("", "base", 1), (" _(BLOCKED by: base)_", "unrelated", 1)],
-)
-async def test_completion_resync_preserves_only_explicit_roadmap_block(
-    tmp_path: Path, suffix: str, completed_slug: str, expected: int
-) -> None:
-    target, _ = _seed(tmp_path, _ROW + suffix, _BLOCKED)
-    promoted = await sync_plan_dependency_statuses_after_completion(
-        tmp_path, None, completed_slug=completed_slug
-    )
-    assert promoted == expected
-    graph = compute_artifact_graph(target.parent)
-    assert ("fiber" in graph.blocked) == (expected == 0)
-    if expected == 0:
-        assert target.read_bytes() == _BLOCKED
-
-
-@pytest.mark.asyncio
-async def test_unmet_declared_dependency_cannot_be_reclassified_as_operator_block(
-    tmp_path: Path,
-) -> None:
-    target, _ = _seed(tmp_path)
-    _ = (target.parent / "base.md").write_text("---\nstatus: READY\n---\n# Base\n")
-    result = await _call(tmp_path)
-    assert result["status"] == "error"
-    assert result["mutation_performed"] is False
-    assert target.read_bytes() == _READY
-
-
-@pytest.mark.asyncio
-async def test_completion_resync_reads_roadmap_after_registration_lock(
-    tmp_path: Path,
-) -> None:
-    target, roadmap = _seed(tmp_path, _ROW + " _(BLOCKED by: base)_", _BLOCKED)
-    manager = FileSystemManager(tmp_path)
-    lock = roadmap.with_suffix(".md.lock")
-    await manager.acquire_lock(lock)
-    try:
-        task = asyncio.create_task(
-            sync_plan_dependency_statuses_after_completion(tmp_path, None)
+    with patch("cortex.core.operator_plan_holds._read_policy", return_value=policy):
+        assert compute_artifact_graph(target.parent).nodes["fiber"].blocked_by == [
+            "base"
+        ]
+        assert (await _register(tmp_path, "PENDING")).status == "success"
+        _ = base.write_text("---\nstatus: DONE\n---\n# Base\n")
+        unblocked = await sync_plan_dependency_statuses_after_completion(
+            tmp_path, None, completed_slug="base"
         )
-        await asyncio.sleep(0)
-        assert not task.done()
-        _ = roadmap.write_text(roadmap.read_text().replace(" _(BLOCKED by: base)_", ""))
-    finally:
-        await manager.release_lock(lock)
-    assert await task == 0
-    assert target.read_bytes() == _BLOCKED
+        graph = compute_artifact_graph(target.parent)
+
+    assert unblocked == 0
+    assert graph.nodes["fiber"].blocked_by == []
+    assert graph.nodes["fiber"].operator_hold == "Wait for owner review"
+    assert "fiber" in graph.blocked
+    assert b"status: BLOCKED" in target.read_bytes()
+    assert "- **Fiber** - BLOCKED -" in roadmap.read_text()
+
+
+@pytest.mark.asyncio
+async def test_removed_operator_hold_reconciles_both_artifacts(tmp_path: Path) -> None:
+    target, roadmap = _seed(tmp_path)
+    with patch("cortex.core.operator_plan_holds._read_policy", return_value=b"{}"):
+        assert (await _register(tmp_path, "PENDING")).status == "success"
+
+    assert b"status: READY" in target.read_bytes()
+    assert "- **Fiber** - READY -" in roadmap.read_text()
+
+
+@pytest.mark.asyncio
+async def test_resync_status_write_failure_rolls_back_roadmap(tmp_path: Path) -> None:
+    target, roadmap = _seed(tmp_path)
+    before = target.read_bytes(), roadmap.read_bytes()
+    with patch(
+        "cortex.tools.plans.register_artifact_graph.persist_registered_status",
+        new_callable=AsyncMock,
+        side_effect=OSError("Plan replacement failed"),
+    ):
+        result = await sync_plan_dependency_statuses_after_completion(tmp_path, None)
+
+    assert result == 0
+    assert (target.read_bytes(), roadmap.read_bytes()) == before
+
+
+@pytest.mark.asyncio
+async def test_do_skips_one_candidate_then_continues_without_mutation(
+    tmp_path: Path,
+) -> None:
+    target, roadmap = _seed(tmp_path)
+    before = (target.read_bytes(), roadmap.read_bytes())
+    with patch(
+        "cortex.tools.plans.plan_graph.get_or_resolve_project_root",
+        new_callable=AsyncMock,
+        return_value=str(tmp_path),
+    ):
+        first = PlanGraphResult.model_validate_json(await plan(operation="graph"))
+        skipped = PlanGraphResult.model_validate_json(
+            await plan(operation="graph", content='{"fiber": "Source data is absent"}')
+        )
+        next_run = PlanGraphResult.model_validate_json(await plan(operation="graph"))
+
+    assert first.do_candidates == ["fiber", "next"]
+    assert skipped.do_candidates == ["next"]
+    assert skipped.ready == first.ready
+    assert skipped.blocked == first.blocked == {}
+    assert next_run.do_candidates == first.do_candidates
+    assert (target.read_bytes(), roadmap.read_bytes()) == before
+
+
+def test_workspace_writable_policy_cannot_authorize_a_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    policy = tmp_path / "cortex-plan-holds.json"
+    _ = policy.write_text('{"/project/.cortex/plans/fiber.md":"Untrusted"}')
+    monkeypatch.setattr("cortex.core.operator_plan_holds._POLICY", policy)
+
+    assert read_operator_plan_holds() == {}

@@ -1,169 +1,5 @@
 # Cortex Operations Log
 
-## [2026-09-08T18:17] plan | Created plan: Mini ·3
-
-## [2026-09-08T18:17] plan | Created plan: Mini ·4
-
-## [2026-09-08T18:17] lint | Quality gate passed
-
-## [2026-09-08T18:32] plan | Created plan: Test Plan
-
-## [2026-09-08T18:32] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T18:33] plan | Created plan: Mini
-
-## [2026-09-08T18:33] plan | Created plan: Demo Plan
-
-## [2026-09-08T18:33] plan | Created plan: Mini ·2
-
-## [2026-09-08T18:33] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T18:33] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T18:33] plan | Created plan: Mini ·3
-
-## [2026-09-08T18:33] plan | Created plan: Mini ·4
-
-## [2026-09-08T18:33] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T18:33] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T18:33] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T18:35] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T18:35] plan | Created plan: Test Plan
-
-## [2026-09-08T18:35] plan | Created plan: Demo Plan
-
-## [2026-09-08T18:35] plan | Created plan: Mini
-
-## [2026-09-08T18:35] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T18:35] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T18:35] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T18:35] plan | Created plan: Mini ·2
-
-## [2026-09-08T18:35] plan | Created plan: Mini ·3
-
-## [2026-09-08T18:35] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T18:35] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T18:35] plan | Created plan: Mini ·4
-
-## [2026-09-08T18:36] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T18:36] plan | Created plan: Mini
-
-## [2026-09-08T18:36] plan | Created plan: Demo Plan
-
-## [2026-09-08T18:36] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T18:36] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T18:36] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T18:36] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T18:36] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T18:36] plan | Created plan: Mini ·2
-
-## [2026-09-08T18:36] plan | Created plan: Mini ·3
-
-## [2026-09-08T18:36] plan | Created plan: Mini ·4
-
-## [2026-09-08T18:37] plan | Created plan: Test Plan
-
-## [2026-09-08T18:37] lint | Quality gate passed
-
-## [2026-09-08T18:40] plan | Created plan: Test Plan
-
-## [2026-09-08T18:40] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T18:40] plan | Created plan: Mini
-
-## [2026-09-08T18:40] plan | Created plan: Demo Plan
-
-## [2026-09-08T18:40] plan | Created plan: Mini ·2
-
-## [2026-09-08T18:40] plan | Created plan: Mini ·3
-
-## [2026-09-08T18:40] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T18:40] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T18:40] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T18:40] plan | Created plan: Mini ·4
-
-## [2026-09-08T18:41] plan | Created plan: Demo Plan
-
-## [2026-09-08T18:41] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T18:41] lint | Quality gate passed
-
-## [2026-09-08T18:43] fix | Autofix completed
-
-status=success; changed_files=None
-
-## [2026-09-08T18:44] lint | Quality gate passed
-
-## [2026-09-08T18:45] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T18:47] lint | Quality gate passed
-
-## [2026-09-08T18:50] lint | Quality gate passed
-
-## [2026-09-08T18:52] plan | Created plan: Test Plan
-
-## [2026-09-08T18:54] plan | Created plan: Remediate Project Review Findings: Safety, Rules, Planning, Context, and Verification
-
-## [2026-09-08T19:03] plan | Created plan: Demo Plan
-
-## [2026-09-08T19:03] plan | Created plan: Mini
-
-## [2026-09-08T19:03] plan | Created plan: Mini ·2
-
-## [2026-09-08T19:03] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T19:03] plan | Created plan: Mini ·3
-
-## [2026-09-08T19:03] plan | Created plan: Mini ·4
-
-## [2026-09-08T19:03] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T19:03] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T19:03] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T19:03] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T19:03] plan | Created plan: Test Plan
-
-## [2026-09-08T19:07] plan | Created plan: Test Plan
-
-## [2026-09-08T19:07] plan | Created plan: Demo Plan
-
-## [2026-09-08T19:07] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T19:07] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T19:07] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T19:07] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T19:07] plan | Created plan: Mini
-
-## [2026-09-08T19:07] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T19:07] plan | Created plan: Mini ·2
-
-## [2026-09-08T19:07] plan | Created plan: Mini ·3
-
 ## [2026-09-08T19:07] plan | Created plan: Mini ·4
 
 ## [2026-09-08T19:07] plan | Created plan: Smoke Test Plan
@@ -2261,3 +2097,201 @@ Added the cortex-plan, cortex-do, and cortex-commit project skills. Each forward
 status=success; changed_files=None
 
 ## [2026-11-21T23:46] lint | Quality gate passed
+
+## [2026-11-22T09:13] lint | Quality gate passed
+
+## [2026-11-22T09:16] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-22T09:17] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-22T09:21] lint | Quality gate passed
+
+## [2026-11-24T19:21] lint | Quality gate failed
+
+## [2026-11-24T19:29] lint | Quality gate failed
+
+## [2026-11-24T19:35] lint | Quality gate passed
+
+## [2026-11-24T19:53] lint | Quality gate failed
+
+## [2026-11-24T19:56] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-24T20:03] lint | Quality gate failed
+
+## [2026-11-24T20:10] lint | Quality gate failed
+
+## [2026-11-24T20:15] lint | Quality gate passed
+
+## [2026-11-24T20:25] lint | Quality gate failed
+
+## [2026-11-24T20:30] lint | Quality gate failed
+
+## [2026-11-24T20:35] lint | Quality gate passed
+
+## [2026-11-24T20:41] lint | Quality gate failed
+
+## [2026-11-24T20:47] lint | Quality gate failed
+
+## [2026-11-24T20:53] lint | Quality gate passed
+
+## [2026-11-24T20:55] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-24T21:01] lint | Quality gate failed
+
+## [2026-11-24T21:07] lint | Quality gate passed
+
+## [2026-11-25T12:36] lint | Quality gate failed
+
+## [2026-11-25T12:42] lint | Quality gate failed
+
+## [2026-11-25T12:47] lint | Quality gate passed
+
+## [2026-11-25T13:24] lint | Quality gate passed
+
+## [2026-11-25T13:27] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-25T13:28] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-25T13:37] lint | Quality gate failed
+
+## [2026-11-25T13:43] lint | Quality gate failed
+
+## [2026-11-25T13:50] lint | Quality gate failed
+
+## [2026-11-25T13:52] lint | Quality gate passed
+
+## [2026-11-26T10:00] lint | Quality gate failed
+
+## [2026-11-26T15:27] lint | Quality gate failed
+
+## [2026-11-26T15:30] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-26T15:32] lint | Quality gate failed
+
+## [2026-11-26T15:36] lint | Quality gate failed
+
+## [2026-11-26T15:43] lint | Quality gate failed
+
+## [2026-11-26T15:45] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-26T15:46] lint | Quality gate passed
+
+## [2026-11-26T15:59] lint | Quality gate failed
+
+## [2026-11-26T16:07] lint | Quality gate passed
+
+## [2026-11-26T16:10] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-26T16:16] lint | Quality gate passed
+
+## [2026-11-26T17:33] lint | Quality gate failed
+
+## [2026-11-26T17:37] lint | Quality gate failed
+
+## [2026-11-26T17:38] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-26T17:39] lint | Quality gate passed
+
+## [2026-11-26T17:48] lint | Quality gate failed
+
+## [2026-11-26T17:58] lint | Quality gate failed
+
+## [2026-11-26T18:01] lint | Quality gate passed
+
+## [2026-11-26T20:11] lint | Quality gate failed
+
+## [2026-11-26T20:13] lint | Quality gate passed
+
+## [2026-11-26T20:19] lint | Quality gate failed
+
+## [2026-11-26T20:28] lint | Quality gate passed
+
+## [2026-11-26T20:30] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-26T20:37] lint | Quality gate passed
+
+## [2026-11-27T12:12] lint | Quality gate failed
+
+## [2026-11-28T10:16] plan | Created plan: Guard the active Cortex plan block transition
+
+## [2026-11-28T10:30] plan | Created plan: Guard the active Cortex plan block transition
+
+## [2026-11-28T10:37] plan | Completed plan: Guard the active Cortex plan block transition
+
+Implemented the guarded active-plan transition to BLOCKED, passed 221 focused tests and corrected four live TradeWing plans through the local source runtime.
+
+## [2026-11-28T12:35] lint | Quality gate failed
+
+## [2026-11-28T12:40] lint | Quality gate failed
+
+## [2026-11-28T12:41] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-28T12:46] lint | Quality gate passed
+
+## [2026-11-28T12:49] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-28T12:56] lint | Quality gate passed
+
+## [2026-11-29T11:27] plan | Created plan: Require operator approval for persistent plan blocks
+
+## [2026-11-29T11:34] lint | Quality gate failed
+
+## [2026-11-29T11:36] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-29T11:41] lint | Quality gate failed
+
+## [2026-11-29T11:47] lint | Quality gate passed
+
+## [2026-11-29T11:48] plan | Completed plan: Require operator approval for persistent plan blocks
+
+Protected manual holds with administrator policy, reconciled dependency status with the roadmap, and continued Do after run-local skips. Verified native and stdio MCP Do paths. Full quality gate passed with 9,130 tests, four skipped, and 92.14% coverage.
+
+## [2026-11-29T11:55] lint | Quality gate passed
+
+## [2026-11-29T11:55] plan | Completed plan: Report timings from quality logs
+
+Verified the existing read-only CLI on fresh controller events from real Cortex MCP calls and a retained Swift/XCTest transcript. Repeated checkpoint wall times and individual durations stayed distinct. Both focused regressions passed, and input hashes were unchanged.
+
+## [2026-11-29T12:03] lint | Quality gate passed
+
+## [2026-11-29T12:08] lint | Quality gate passed
+
+## [2026-11-29T12:08] plan | Completed plan: Recover completed quality receipts after MCP reconnect
+
+Excluded rotating Cortex lease and telemetry metadata from Swift test fingerprints while preserving separate ownership checks. Verified same-run receipt adoption and source-drift invalidation across actual stdio server restarts with a synthetic Swift driver. Full Cortex gate passed with 9,131 tests, four skipped, and 92.15% coverage.
+
+## [2026-11-29T12:11] lint | Quality gate passed
+
+## [2026-11-29T12:52] lint | Quality gate failed
+
+## [2026-11-29T12:57] lint | Quality gate passed
+
+## [2026-11-29T13:04] lint | Quality gate passed

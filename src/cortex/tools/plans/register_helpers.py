@@ -136,7 +136,7 @@ def _build_entry_text(
     return f"- **{plan_title}** - {status} - {rendered}"
 
 
-def _registration_plan_path(line: str) -> str | None:
+def registration_plan_path(line: str) -> str | None:
     """Recognize registration rows, not incidental paths in prose."""
     if not re.match(
         r"^-\s+(?:\*\*.+?\*\*\s+[—–-]\s+[^\n]+?\s+[—–-]\s+|"
@@ -184,21 +184,25 @@ def _registration_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
             yield index, line
 
 
-_EXPLICIT_BLOCK = re.compile(r"^-\s+\*\*.+?\*\*\s+[—–-]\s+BLOCKED\s+[—–-]\s+\S")
-_DEPENDENCY_BLOCK_SUFFIX = re.compile(r"\s+_\(BLOCKED by: [^)]+\)_\s*$")
+_REGISTRATION_STATUS = re.compile(
+    r"^-\s+\*\*.+?\*\*\s+[—–-]\s+(?P<status>[^\n]+?)\s+[—–-]\s+"
+)
 
 
-def has_explicit_plan_block(content: str, plan_path: str) -> bool:
-    """Recognize one canonical operator block, independent of dependency hints."""
-    lines = content.splitlines()
-    index = _find_existing_plan_line(lines, plan_path, "")
-    if index is None:
-        return False
-    line = lines[index]
-    return (
-        _EXPLICIT_BLOCK.match(line) is not None
-        and _DEPENDENCY_BLOCK_SUFFIX.search(line) is None
-    )
+_DEPENDENCY_HINT = re.compile(r"[ \t]+_\(BLOCKED by: [^\r\n)]+\)_[ \t]*(?=\r?\n?$)")
+
+
+def replace_live_roadmap_status(
+    content: str, plan_path: str, status: PlanStatus
+) -> str:
+    """Replace only the status of the exact live registration, when present."""
+    lines = content.splitlines(keepends=True)
+    index = _find_existing_plan_line(content.splitlines(), plan_path, "")
+    if index is not None and (match := _REGISTRATION_STATUS.match(lines[index])):
+        start, end = match.span("status")
+        updated = lines[index][:start] + status.value + lines[index][end:]
+        lines[index] = _DEPENDENCY_HINT.sub("", updated)
+    return "".join(lines)
 
 
 def _find_existing_plan_line(
@@ -207,7 +211,7 @@ def _find_existing_plan_line(
     matches = [
         i
         for i, line in _registration_lines(lines)
-        if (plan_path is not None and _registration_plan_path(line) == plan_path)
+        if (plan_path is not None and registration_plan_path(line) == plan_path)
         or (plan_path is None and line.strip() == entry_text.strip())
     ]
     if len(matches) > 1:
@@ -297,7 +301,7 @@ def register_plan_entry(
     plan_path = (
         _normalize_plan_path(plan_ref)
         if plan_ref
-        else _registration_plan_path(entry_text)
+        else registration_plan_path(entry_text)
     )
     existing = _find_existing_plan_line(lines, plan_path, entry_text)
     if existing is not None:

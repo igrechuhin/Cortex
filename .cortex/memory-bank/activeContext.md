@@ -3,6 +3,14 @@
 
 **This file records completed work only.** For current status and upcoming work see [roadmap.md](roadmap.md).
 
+## Completed Work (2026-11-29)
+
+- ✅ **Require operator approval for persistent plan blocks** - COMPLETE (2026-11-29) - Protected manual holds with administrator policy, reconciled dependency status with the roadmap, and continued Do after run-local skips. Verified native and stdio MCP Do paths. Full quality gate passed with 9,130 tests, four skipped, and 92.14% coverage.
+
+- ✅ **Report timings from quality logs** - COMPLETE (2026-11-29) - Verified the existing read-only CLI on fresh controller events from real Cortex MCP calls and a retained Swift/XCTest transcript. Repeated checkpoint wall times and individual durations stayed distinct. Both focused regressions passed, and input hashes were unchanged.
+
+- ✅ **Recover completed quality receipts after MCP reconnect** - COMPLETE (2026-11-29) - Excluded rotating Cortex lease and telemetry metadata from Swift test fingerprints while preserving separate ownership checks. Verified same-run receipt adoption and source-drift invalidation across actual stdio server restarts with a synthetic Swift driver. Full Cortex gate passed with 9,131 tests, four skipped, and 92.15% coverage.
+
 ## Completed Work (2026-11-28)
 
 - ✅ **Guard the active Cortex plan block transition** - COMPLETE (2026-11-28) - Implemented the guarded active-plan transition to BLOCKED, passed 221 focused tests and corrected four live TradeWing plans through the local source runtime.

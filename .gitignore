@@ -113,3 +113,4 @@ eval_results.json
 
 # CodeGraph local index (generated; do not commit)
 .codegraph/
+/.cortex/wal/.wal_0nx1v_12

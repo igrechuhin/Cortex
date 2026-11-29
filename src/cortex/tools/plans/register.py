@@ -157,11 +157,9 @@ def _gate_registration_on_clarifications(
         return _ClarificationGateDecision(status=status, description=description)
     blocking_count = sum(1 for marker in markers if marker.blocking)
     if blocking_count > 0:
-        note = (
-            f"Blocked: {blocking_count} clarifications required before implementation."
-        )
+        note = f"{blocking_count} clarifications required before implementation."
         return _ClarificationGateDecision(
-            status="BLOCKED",
+            status=status,
             description=_append_clarification_note(description, note),
         )
     note = f"{len(markers)} clarifications pending (non-blocking)."

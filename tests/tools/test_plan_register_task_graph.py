@@ -137,10 +137,10 @@ class TestRegisterPlanTaskGraphValidation:
         assert "status: BLOCKED" in updated
 
     @pytest.mark.asyncio
-    async def test_register_keeps_pending_frontmatter_when_dep_done(
+    async def test_register_sets_ready_frontmatter_when_dep_done(
         self, tmp_path: Path
     ) -> None:
-        """When all declared dependencies are DONE, plan frontmatter stays PENDING."""
+        """When all declared dependencies are DONE, plan frontmatter becomes READY."""
         plans_dir = self._init_register_workspace(tmp_path)
         base = (
             "---\ntitle: base\nstatus: DONE\ndepends_on: []\n---\n\n### Step 1\n\nx\n"
@@ -159,4 +159,4 @@ class TestRegisterPlanTaskGraphValidation:
         )
         assert result.status == ToolResultStatus.SUCCESS
         updated = leaf_path.read_text(encoding="utf-8")
-        assert "status: PENDING" in updated
+        assert "status: READY" in updated

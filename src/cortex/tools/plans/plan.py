@@ -514,15 +514,17 @@ async def _handle_special_plan_operations(
         # Always scan the archive for graph reads so completed-but-archived
         # dependencies are not misreported as unsatisfied/BLOCKED. The
         # `include_archive` wire field still governs `operation="list"`.
-        return await plan_graph_json(ctx, include_archive=True)
+        return await plan_graph_json(
+            ctx, include_archive=True, skip_content=request.content
+        )
     if op == PlanToolOperation.SET_EXECUTION:
         from cortex.tools.plans.execution import set_plan_execution
 
         return await set_plan_execution(request.slug, request.content, ctx)
     if op == PlanToolOperation.MARK_BLOCKED:
-        from cortex.tools.plans.mark_blocked import mark_plan_blocked
+        from cortex.tools.plans.mark_blocked import reject_manual_block
 
-        return await mark_plan_blocked(request.slug, request.content, ctx)
+        return reject_manual_block()
     if op == PlanToolOperation.ARCHIVE_COMPLETED:
         return await _plan_handle_archive_completed(ctx)
     if op == PlanToolOperation.ARCHIVE_CANCELLED:
@@ -658,6 +660,8 @@ async def plan(
     or reading the dependency graph. ``repair_status`` requires caller-established
     completion evidence, a prior snapshot, an exact archived slug,
     ``include_archive=true``, and ``status=\"DONE\"``.
+    ``graph`` returns ordered ``do_candidates``. Pass ``content`` as a JSON
+    map from skipped slug to reason to exclude plans from this selection only.
     EXAMPLES: plan(operation=\"graph\"); plan(operation=\"repair_status\",
     slug=\"legacy\", include_archive=True, status=\"DONE\").
     ``set_execution`` requires an exact root active slug and content JSON with
@@ -665,9 +669,8 @@ async def plan(
     and dry_run (boolean). It changes only a unique scalar frontmatter owner;
     status, identity and body remain unchanged. This explicit metadata correction
     is neither completion nor implicit authority to perform plan actions.
-    ``mark_blocked`` reconciles an active READY/PENDING plan with its single explicit
-    BLOCKED roadmap row. Use the exact root slug and content JSON with
-    expected_sha256, reason, and dry_run. Archived and terminal plans are excluded.
+    ``mark_blocked`` refuses agent-originated manual blocks. Operator holds
+    are read from host administrator policy and reconciled through ``register``.
     ``archive_cancelled`` requires an exact root active slug and content JSON
     with expected_sha256 (raw-byte digest), reason (nonempty), and dry_run
     (boolean). It archives the plan as CANCELLED, retires its live roadmap

@@ -1,6 +1,12 @@
 <!-- memory_type: milestone -->
 # Progress Log
 
+## 2026-11-29
+
+- **Require operator approval for persistent plan blocks** - COMPLETE. Protected manual holds with administrator policy, reconciled dependency status with the roadmap, and continued Do after run-local skips. Verified native and stdio MCP Do paths. Full quality gate passed with 9,130 tests, four skipped, and 92.14% coverage.
+- **Report timings from quality logs** - COMPLETE. Verified the existing read-only CLI on fresh controller events from real Cortex MCP calls and a retained Swift/XCTest transcript. Repeated checkpoint wall times and individual durations stayed distinct. Both focused regressions passed, and input hashes were unchanged.
+- **Recover completed quality receipts after MCP reconnect** - COMPLETE. Excluded rotating Cortex lease and telemetry metadata from Swift test fingerprints while preserving separate ownership checks. Verified same-run receipt adoption and source-drift invalidation across actual stdio server restarts with a synthetic Swift driver. Full Cortex gate passed with 9,131 tests, four skipped, and 92.15% coverage.
+
 ## 2026-11-28
 
 - **Guard the active Cortex plan block transition** - COMPLETE. Quality gate b04fa76797ca passed 221 selected tests. The canonical TradeWing plan graph confirmed all four corrected statuses.

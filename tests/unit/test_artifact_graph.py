@@ -7,7 +7,6 @@ from cortex.core.artifact_graph import (
     list_plan_slug_paths,
     plan_slug_in_dependency_cycle,
     read_plan_status_from_content,
-    register_plan_file_status_from_graph,
     resolve_upstream_plans,
 )
 from cortex.core.models import PlanExecutionMode, PlanStatus
@@ -176,15 +175,12 @@ def test_plan_slug_in_dependency_cycle(tmp_path: Path) -> None:
     assert plan_slug_in_dependency_cycle("b", graph) is True
 
 
-def test_register_plan_file_status_from_graph_clarification_wins(
-    tmp_path: Path,
-) -> None:
-    _write_plan(tmp_path, "solo", "PENDING", [])
+def test_unverified_declared_block_is_ready(tmp_path: Path) -> None:
+    _write_plan(tmp_path, "solo", "BLOCKED", [])
     graph = compute_artifact_graph(tmp_path)
-    st = register_plan_file_status_from_graph(
-        clarification_blocked=True, graph=graph, slug="solo"
-    )
-    assert st == PlanStatus.BLOCKED
+
+    assert graph.ready == ["solo"]
+    assert graph.nodes["solo"].effective_status == PlanStatus.READY
 
 
 def test_replace_plan_frontmatter_status_updates_and_inserts() -> None:
@@ -232,10 +228,9 @@ def test_quoted_and_legacy_status_values_resolve() -> None:
     )
 
 
-def test_graph_preserves_non_actionable_status_intent(tmp_path: Path) -> None:
+def test_graph_preserves_in_progress_and_custom_status_intent(tmp_path: Path) -> None:
     # Arrange
     for slug, status in (
-        ("manual", "BLOCKED"),
         ("working", "IN_PROGRESS"),
         ("declined", "DECLINED"),
     ):
@@ -246,7 +241,7 @@ def test_graph_preserves_non_actionable_status_intent(tmp_path: Path) -> None:
 
     # Assert
     assert graph.ready == []
-    assert graph.blocked == ["manual"]
+    assert graph.blocked == []
     assert graph.nodes["working"].status == PlanStatus.IN_PROGRESS
     assert graph.nodes["declined"].raw_status == "DECLINED"
     assert graph.nodes["declined"].status_recognized is False

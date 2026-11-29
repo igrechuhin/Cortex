@@ -9,6 +9,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from cortex.core.models._enums import PlanExecutionMode, PlanStatus
+from cortex.core.operator_plan_holds import read_operator_plan_holds
 from cortex.core.plan_identity import (
     PlanFileRow,
     build_plan_identity_index,
@@ -51,6 +52,33 @@ class PlanNode(BaseModel):
         default_factory=list,
         description="Dependencies that are not DONE (computed)",
     )
+
+    operator_hold: str | None = None
+    has_partial_progress: bool = False
+
+    @property
+    def effective_status(self) -> PlanStatus:
+        """Project current prerequisites without trusting a declared BLOCKED."""
+        if self.archived or self.status in {PlanStatus.DONE, PlanStatus.CANCELLED}:
+            return self.status
+        if self.operator_hold or self.blocked_by:
+            return PlanStatus.BLOCKED
+        if self.status == PlanStatus.BLOCKED or (
+            self.status == PlanStatus.PENDING and self.depends_on
+        ):
+            return PlanStatus.READY
+        return self.status
+
+    @property
+    def can_run_do(self) -> bool:
+        """Allow active agent work with recognized, currently eligible status."""
+        return (
+            not self.archived
+            and self.status_recognized
+            and self.execution == PlanExecutionMode.AGENT
+            and self.effective_status
+            in {PlanStatus.PENDING, PlanStatus.READY, PlanStatus.IN_PROGRESS}
+        )
 
 
 def _empty_edge_list() -> list[tuple[str, str]]:
@@ -267,6 +295,7 @@ def _load_raw_nodes_and_edges(
 ) -> tuple[dict[str, PlanNode], list[tuple[str, str]]]:
     nodes: dict[str, PlanNode] = {}
     edges: list[tuple[str, str]] = []
+    holds = read_operator_plan_holds()
     for row in rows:
         text = row.path.read_text(encoding="utf-8")
         deps = _parse_depends_on(text)
@@ -280,6 +309,8 @@ def _load_raw_nodes_and_edges(
             archived=row.archived,
             relative_path=row.relative_path,
             execution=_parse_plan_execution(text),
+            operator_hold=holds.get(str(row.path.resolve())) if holds else None,
+            has_partial_progress="## Partial Progress Log" in text.splitlines(),
         )
         for dep in deps:
             edges.append((row.slug, dep))
@@ -323,7 +354,8 @@ def _partition_ready_blocked(
         node = nodes[slug]
         if node.archived or not node.status_recognized:
             continue
-        if node.status not in {
+        status = node.effective_status
+        if status not in {
             PlanStatus.PENDING,
             PlanStatus.READY,
             PlanStatus.BLOCKED,
@@ -332,7 +364,7 @@ def _partition_ready_blocked(
         if slug in cyclic_slugs:
             blocked.append(slug)
             continue
-        if node.status == PlanStatus.BLOCKED or node.blocked_by:
+        if status == PlanStatus.BLOCKED:
             blocked.append(slug)
         else:
             ready.append(slug)
@@ -342,21 +374,6 @@ def _partition_ready_blocked(
 def plan_slug_in_dependency_cycle(slug: str, graph: ArtifactGraph) -> bool:
     """Return True when ``slug`` participates in a directed dependency cycle."""
     return any(slug in component for component in graph.cycles)
-
-
-def register_plan_file_status_from_graph(
-    *,
-    clarification_blocked: bool,
-    graph: ArtifactGraph,
-    slug: str,
-) -> PlanStatus:
-    """YAML ``status`` for a plan being registered (dependency + clarification gate)."""
-    if clarification_blocked:
-        return PlanStatus.BLOCKED
-    node = graph.nodes.get(slug)
-    if node is not None and node.blocked_by:
-        return PlanStatus.BLOCKED
-    return PlanStatus.PENDING
 
 
 def compute_artifact_graph(

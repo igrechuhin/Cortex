@@ -450,10 +450,10 @@ class TestRegisterPlanInRoadmapIntegration:
         assert "- **Blocker Plan** - PENDING - Blocks release." in content
 
     @pytest.mark.asyncio
-    async def test_register_plan_sets_blocked_when_blocking_markers_exist(
+    async def test_register_plan_records_required_clarification_without_blocking(
         self, temp_project_with_roadmap: Path
     ) -> None:
-        """Blocking markers force BLOCKED status and append blocking note."""
+        """Clarification stays visible without establishing a durable manual block."""
         root = temp_project_with_roadmap
         result_str = await _register_plan_with_marker(
             root,
@@ -469,8 +469,8 @@ class TestRegisterPlanInRoadmapIntegration:
             / MemoryBankFile.ROADMAP
         )
         roadmap = roadmap_path.read_text(encoding="utf-8")
-        assert "- **Gated Plan** - BLOCKED -" in roadmap
-        assert "Blocked: 1 clarifications required before implementation." in roadmap
+        assert "- **Gated Plan** - PENDING -" in roadmap
+        assert "1 clarifications required before implementation." in roadmap
 
     @pytest.mark.asyncio
     async def test_register_plan_keeps_pending_for_non_blocking_markers(

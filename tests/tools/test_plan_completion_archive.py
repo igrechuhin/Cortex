@@ -136,7 +136,7 @@ class TestCompletePlanDependencyResync:
         assert "status: READY" in (plans / "leaf.md").read_text(encoding="utf-8")
 
     @pytest.mark.asyncio
-    async def test_completing_unrelated_plan_preserves_manual_status_intent(
+    async def test_completion_sweep_clears_unsupported_block(
         self, tmp_path: Path
     ) -> None:
         # Arrange
@@ -165,8 +165,8 @@ class TestCompletePlanDependencyResync:
 
         # Assert
         assert result["status"] == "success"
-        assert result["plans_unblocked"] == 0
-        assert "status: BLOCKED" in (plans / "manual.md").read_text(encoding="utf-8")
+        assert result["plans_unblocked"] == 1
+        assert "status: READY" in (plans / "manual.md").read_text(encoding="utf-8")
         assert "status: IN_PROGRESS" in (plans / "working.md").read_text(
             encoding="utf-8"
         )

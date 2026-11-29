@@ -149,7 +149,7 @@ def test_unknown_section_does_not_modify_roadmap() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", ["READY", "IN_PROGRESS", "BLOCKED", "CUSTOM"])
+@pytest.mark.parametrize("status", ["READY", "IN_PROGRESS", "CUSTOM"])
 async def test_default_retry_preserves_established_status_in_both_artifacts(
     tmp_path: Path,
     roadmap: Path,
