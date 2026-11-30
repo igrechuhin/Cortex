@@ -41,6 +41,10 @@ from cortex.tools.execution.pre_commit_helpers_models import (
     QualityCheckResult,
 )
 from cortex.tools.execution.pre_commit_markdown_tool import MarkdownToolError
+from cortex.tools.execution.pre_commit_ordered import (
+    OrderedGate,
+    run_ordered_worker_pass,
+)
 from cortex.tools.execution.pre_commit_preflight_helpers import (
     markdown_preflight_passed,
     swift_test_preflight,
@@ -386,6 +390,9 @@ def _parse_worker_args() -> argparse.Namespace:
     """Parse command-line arguments for the detached worker."""
     parser = argparse.ArgumentParser(description="Detached pre-commit worker")
     _ = parser.add_argument("--checks", nargs="*", default=[])
+    _ = parser.add_argument(
+        "--ordered-gate", type=OrderedGate, choices=list(OrderedGate)
+    )
     _ = parser.add_argument("--phase", choices=["A", "B", "full"], default=None)
     _ = parser.add_argument("--timeout", type=int, default=300)
     _ = parser.add_argument("--coverage-threshold", type=float, default=0.9)
@@ -507,6 +514,16 @@ def _run_worker_once(
     logger.info("Worker completed in %.1fs", time.time() - started)
 
 
+def _resolve_ordered_adapter(
+    root: str,
+) -> dict[str, object] | tuple[FrameworkAdapter, str]:
+    resolved = resolve_adapter_worker(root)
+    if isinstance(resolved, dict):
+        return resolved
+    adapter, language = resolved
+    return adapter, language.language
+
+
 def _run_worker_checks(
     args: argparse.Namespace, result_path: Path, quality_gate: bool
 ) -> tuple[dict[str, object], dict[str, object] | None]:
@@ -517,6 +534,11 @@ def _run_worker_checks(
         worker_test_lane,
     )
 
+    ordered = getattr(args, "ordered_gate", None)
+    if isinstance(ordered, OrderedGate):
+        return run_ordered_worker_pass(
+            args, ordered, _resolve_ordered_adapter, run_markdown_lint
+        )
     filter_value = getattr(args, "test_filter", None)
     intent = getattr(args, "gate_test_intent", None)
     if not quality_gate or filter_value is not None:

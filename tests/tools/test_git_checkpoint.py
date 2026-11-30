@@ -15,7 +15,7 @@ from cortex.tools.session.git_checkpoint import (
     GitCheckpointState,
     create_git_checkpoint,
 )
-from cortex.tools.session.start_tools import run_git_command
+from cortex.tools.session.start_tools import git_worktree_environment, run_git_command
 from tests.helpers.tool_call_helpers import get_tool_fn
 
 
@@ -197,25 +197,34 @@ async def test_nested_project_root_is_refused(repository: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_linked_worktree_keeps_own_index_and_uses_shared_ref(
-    repository: Path, tmp_path: Path
+async def test_checkpoint_preserves_distinct_index_and_uses_repository_ref(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    linked = tmp_path / "linked"
-    _ = _git(repository, "worktree", "add", "-b", "checkpoint-test", str(linked))
-    _dirty(linked)
-    index = _index_bytes(linked)
-    result = await create_git_checkpoint(linked)
+    original_index = _index_bytes(repository)
+    selected_index = tmp_path / "selected-index"
+    with monkeypatch.context() as setup:
+        setup.setenv("GIT_INDEX_FILE", str(selected_index))
+        _ = _git(repository, "read-tree", "HEAD")
+        _dirty(repository)
+    staged_index = selected_index.read_bytes()
+    environment = {
+        **git_worktree_environment(),
+        "GIT_INDEX_FILE": str(selected_index),
+    }
+
+    with patch(
+        "cortex.tools.session.git_checkpoint.git_worktree_environment",
+        return_value=environment,
+    ):
+        result = await create_git_checkpoint(repository)
+
     assert result.status == OperationStatus.SUCCESS
-    assert result.project_root == str(linked.resolve())
-    assert result.snapshot_ref is not None
-    assert (
-        _git(repository, "rev-parse", result.snapshot_ref).strip()
-        == result.snapshot_commit
-    )
+    assert result.project_root == str(repository.resolve())
+    _assert_snapshot_contents(repository, result)
     assert _git(repository, "for-each-ref", "refs/stash") == ""
-    assert _index_bytes(linked) == index
-    assert (repository / "tracked.txt").read_text() == "original\n"
-    assert _git(linked, "show", f"{result.snapshot_ref}^2:tracked.txt") == "staged\n"
+    assert _index_bytes(repository) == original_index
+    assert selected_index.read_bytes() == staged_index
+    assert (repository / "tracked.txt").read_text() == "unstaged\n"
 
 
 @pytest.mark.asyncio

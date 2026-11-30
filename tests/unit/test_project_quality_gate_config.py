@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -249,3 +250,119 @@ async def test_stripped_arguments_do_not_reset_policy(
     ):
         _ = await _dispatch(operation, "default", None, None, None)
     assert effective_test_timeout(tmp_path) == 10800
+
+
+@pytest.mark.parametrize(
+    "commit_time,fix_time,fix_intent,expected",
+    [
+        (1, 2, "markdown-only", "markdown-only"),
+        (2, 1, "ordered-full", "commit-ordered-final"),
+        (1, 1, "markdown-only", "markdown-only"),
+        (1, 2, "commit-ordered-final", None),
+        (1, 2, "unsupported-legacy-fix", None),
+        (1, 2, None, "commit-ordered-final"),
+        (2, 1, "unsupported-legacy-fix", "commit-ordered-final"),
+        (1, 2, "fix-idle", "fix-idle"),
+        (1, 2, "ordered-docs", "ordered-docs"),
+        (1, 2, "ordered-all", "ordered-all"),
+    ],
+)
+def test_latest_explicit_quality_scope(
+    tmp_path: Path,
+    commit_time: int,
+    fix_time: int,
+    fix_intent: str | None,
+    expected: str | None,
+) -> None:
+    task_root = tmp_path / ".cortex" / ".session" / "scope-run"
+    for phase, intent, written in (
+        ("commit", "commit-ordered-final", commit_time),
+        ("fix", fix_intent, fix_time),
+    ):
+        task = task_root / phase / "checks-task.json"
+        task.parent.mkdir(parents=True)
+        _ = task.write_text(json.dumps({"gate_intent": intent}))
+        timestamp = written * 1_000_000_000
+        os.utime(task, ns=(timestamp, timestamp))
+    with patch(
+        "cortex.tools.session.pipeline_handoff_session.get_session_id",
+        return_value="scope-run",
+    ):
+        if expected is None:
+            with pytest.raises(ValueError, match="Unsupported Fix quality gate scope"):
+                _ = _read_quality_gate_config(tmp_path)
+        else:
+            config = _read_quality_gate_config(tmp_path)[3]
+            assert config["gate_intent"] == expected
+    assert (
+        "commit-ordered-final"
+        in (task_root / "commit" / "checks-task.json").read_text()
+    )
+
+
+@pytest.mark.asyncio
+async def test_fix_cleanup_does_not_reenable_older_commit_scope(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from cortex.core.execution_env import LocalExecutionEnvironment
+    from cortex.tools.execution import pre_commit_zero_arg_tools as public_gate
+
+    root = tmp_path / ".cortex" / ".session" / "scope-run"
+    commit = root / "commit" / "checks-task.json"
+    fix = root / "fix" / "checks-task.json"
+    commit.parent.mkdir(parents=True)
+    fix.parent.mkdir(parents=True)
+    monkeypatch.setattr(public_gate, "get_current_project_root", lambda: tmp_path)
+    regular, staged = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(public_gate, "_run_regular_gate", regular)
+    monkeypatch.setattr(public_gate, "_run_staged_gate", staged)
+    monkeypatch.setattr(
+        "cortex.tools.session.pipeline_handoff_session.get_session_id",
+        MagicMock(return_value="scope-run"),
+    )
+
+    def write(task: Path, intent: str, seconds: int) -> None:
+        _ = task.write_text(json.dumps({"gate_intent": intent}))
+        timestamp = seconds * 1_000_000_000
+        os.utime(task, ns=(timestamp, timestamp))
+
+    write(commit, "commit-ordered-final", 1)
+    write(fix, "fix-idle", 2)
+    _ = await public_gate.run_quality_gate_inner(None, LocalExecutionEnvironment())
+    assert "commit-ordered-final" in commit.read_text()
+    regular.assert_awaited_once()
+    staged.assert_not_awaited()
+
+    write(commit, "commit-ordered-final", 3)
+    _ = await public_gate.run_quality_gate_inner(None, LocalExecutionEnvironment())
+    staged.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unavailable", [False, True])
+async def test_public_fix_input_probe_never_starts_a_verification_gate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unavailable: bool
+) -> None:
+    from cortex.core.execution_env import LocalExecutionEnvironment
+    from cortex.tools.execution import pre_commit_zero_arg_tools as public_gate
+    from cortex.tools.execution.pre_commit_fix_inputs import FixInputs, FixScope
+
+    def capture(root: Path) -> FixInputs:
+        assert root == tmp_path
+        if unavailable:
+            raise OSError("missing Git root")
+        return FixInputs(fingerprint="digest", change_scope=FixScope.SOURCE)
+
+    config = (30, 0.90, True, {"gate_intent": "fix-inputs"})
+    spawn = AsyncMock()
+    monkeypatch.setattr(public_gate, "get_current_project_root", lambda: tmp_path)
+    monkeypatch.setattr(public_gate, "capture_fix_inputs", capture)
+    monkeypatch.setattr(public_gate, "_spawn_and_poll_phase_a", spawn)
+
+    with patch.object(public_gate, "_read_quality_gate_config", return_value=config):
+        result = await public_gate.run_quality_gate_inner(
+            None, LocalExecutionEnvironment()
+        )
+
+    assert result["status"] == ("error" if unavailable else "success")
+    spawn.assert_not_awaited()

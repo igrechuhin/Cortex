@@ -17,12 +17,13 @@ def _administrator_owned(info: os.stat_result) -> bool:
     return info.st_uid == 0 and not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
 
 
-def _read_policy(path: Path) -> bytes:
+def read_administrator_policy(path: Path) -> bytes:
+    """Read a bounded policy through the protected host filesystem boundary."""
     # AI: Resolve the system /etc alias (for example on macOS), then trust
     # only administrator-owned ancestors and a regular, non-symlink file.
     if os.geteuid() == 0:  # cspell:ignore geteuid
         raise PermissionError(
-            "Plan hold verification requires an unprivileged Cortex server"
+            "Policy verification requires an unprivileged Cortex server"
         )
     parent = path.parent.resolve(strict=True)
     for directory in (parent, *parent.parents):
@@ -36,10 +37,15 @@ def _read_policy(path: Path) -> bytes:
             or not _administrator_owned(info)
             or os.access(parent / path.name, os.W_OK)
         ):
-            raise PermissionError(
-                "Plan hold policy must be a protected root-owned file"
-            )
-        return policy.read(_MAX_BYTES + 1)
+            raise PermissionError("Policy must be a protected root-owned file")
+        raw = policy.read(_MAX_BYTES + 1)
+    if len(raw) > _MAX_BYTES:
+        raise ValueError("Administrator policy is too large")
+    return raw
+
+
+def _read_policy(path: Path) -> bytes:
+    return read_administrator_policy(path)
 
 
 def read_operator_plan_holds() -> dict[str, str]:

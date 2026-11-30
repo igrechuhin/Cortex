@@ -123,7 +123,7 @@ class TestFixLoopIntegrityGuard:
         lower = workflows_guide_content.lower()
         assert "submodule-first routing" in lower
         assert "git submodule foreach" in workflows_guide_content
-        assert "run its fix loop first" in lower
+        assert "run its fix loop first" in " ".join(lower.split())
 
     def test_workflows_guide_documents_coverage_fix_contract(
         self, workflows_guide_content: str
@@ -216,8 +216,9 @@ class TestFixPromptIntegrityGuard:
         """Fix prompt requires submodule-first remediation before root gates."""
         lower = fix_prompt_content.lower()
         assert "submodule-first fix routing" in lower
-        assert "git submodule foreach" in fix_prompt_content
-        assert 'not automatically "dirty state to reject"' in lower
+        assert "dirty_submodules" in fix_prompt_content
+        assert "before the superproject" in " ".join(lower.split())
+        assert "may remain issue-clean with intentional edits" in lower
 
     def test_fix_prompt_forbids_synthetic_roadmap_backlog(
         self, fix_prompt_content: str
@@ -227,57 +228,40 @@ class TestFixPromptIntegrityGuard:
         assert "no-go — synthetic roadmap backlog" in lower
         assert "never fabricate generic `pending` roadmap bullets" in lower
 
-    def test_fix_prompt_requires_coverage_target_contract(
+    def test_fix_prompt_requires_measured_coverage(
         self, fix_prompt_content: str
     ) -> None:
-        """Fix prompt delegates coverage uplift to the 📈 coverage target / @fix-coverage."""
-        # AI: Coverage uplift is a dedicated subagent. fix.md must document the target,
-        # the pre-flight handoff payload, and that coverage runs FIRST in target=all.
+        """Fix owns the complete pass and trusts actual measured coverage evidence."""
         assert "@fix-coverage" in fix_prompt_content
-        assert "coverage Target" in fix_prompt_content
         assert "coverage_gaps" in fix_prompt_content
         assert "coverage_threshold" in fix_prompt_content
-        assert 'phase="coverage"' in fix_prompt_content
-        assert "coverage → quality → tests → docs" in fix_prompt_content
-        assert "blocker_reason" in fix_prompt_content
+        assert "Never infer coverage from `preflight_passed`" in fix_prompt_content
         assert "BLOCKED_NO_MCP" in fix_prompt_content
 
-    def test_fix_prompt_short_circuits_pipeline_on_coverage_failure(
+    def test_fix_prompt_routes_a_single_blocker_back_to_full_scope(
         self, fix_prompt_content: str
     ) -> None:
-        """Fix prompt routes coverage failures correctly: tests_failing → Tests; failed/BLOCKED → hard stop."""
-        # AI: Two distinct failure modes need different routes.
-        # tests_failing: tests failed before coverage measured → fix tests first.
-        # failed/BLOCKED: coverage measurable but below threshold → hard stop.
-        assert "HARD STOP — Coverage gate" in fix_prompt_content
+        """The native entry restarts at the first applicable check after repair."""
+        assert "The first blocking check ends the pass" in fix_prompt_content
+        assert "`repair_only`" in fix_prompt_content
+        assert "Start again at the first applicable check" in fix_prompt_content
+        assert "`ordered-docs`" in fix_prompt_content
+        assert "do not stage files, commit, push" in fix_prompt_content.lower()
+
+    def test_fix_prompt_replaces_checks_atomically_at_start_and_cleanup(
+        self, fix_prompt_content: str
+    ) -> None:
+        """Replacing the only owned task leaves older Commit requests inert."""
+        assert 'operation="clear"' not in fix_prompt_content
         assert (
-            "Do NOT run `fix quality`, `fix tests`, or `fix docs`" in fix_prompt_content
+            'operation="write_task", pipeline="fix", phase="checks"'
+            in fix_prompt_content
         )
-        assert "tests_failing" in fix_prompt_content
-        assert "Coverage failure routing" in fix_prompt_content
-
-    def test_fix_prompt_clears_prior_pipeline_state_before_work(
-        self, fix_prompt_content: str
-    ) -> None:
-        """Fix prompt must clear residual phase state before starting a new run.
-
-        Without a clear at the top of Sequential Execution, subagents' Resume
-        Checks see a stale ``phases.coverage == "completed"`` from a prior
-        ``/fix`` invocation in the same Cortex MCP session and short-circuit
-        (the it49 blocker: "coverage subagent returned a stale 'already
-        completed' state without actually running uplift").
-        """
-        # AI: it49 — the phase-status cache has no freshness signal; only
-        # explicit `pipeline_handoff(operation="clear", ...)` guarantees that
-        # a new run starts from pending. Every Sequential Execution path must
-        # begin with a clear of the `fix` pipeline.
-        assert 'operation="clear"' in fix_prompt_content
-        assert 'pipeline="fix"' in fix_prompt_content
-        lower = fix_prompt_content.lower()
-        assert "residual phase result files" in lower or (
-            "prior pipeline state" in lower
+        assert "Replace the prior `fix/checks` task" in fix_prompt_content
+        assert (
+            'replace the `fix/checks` task with `gate_intent: "fix-idle"`'
+            in fix_prompt_content
         )
-        assert "mandatory" in lower
 
 
 class TestFixTestsAgentScope:

@@ -14,10 +14,10 @@ from cortex.tools.plans.crud_helpers import (
 )
 from cortex.tools.plans.plan import plan
 from tests.tools.canonical_read_test_support import (
-    add_linked_worktree,
     build_canonical_main,
     commit_all,
     digest_of,
+    simulate_linked_project,
     snapshot_tree,
 )
 
@@ -41,11 +41,13 @@ async def _plan_json(**kwargs: Unpack[_PlanArgs]) -> JsonDict:
 
 
 @pytest.fixture(name="worktree_setup")
-def worktree_setup_fixture(tmp_path: Path) -> dict[str, Path]:
+def worktree_setup_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Path]:
     main = tmp_path / "main"
     build_canonical_main(main)
     worktree = tmp_path / "wt"
-    add_linked_worktree(main, worktree)
+    simulate_linked_project(main, worktree, monkeypatch)
     # Canonical-only approved plan added after the worktree diverged.
     _ = (main / ".cortex" / "plans" / "approved-later.md").write_text(
         "---\ntitle: Approved later\nstatus: DONE\n---\n# Approved later\n",

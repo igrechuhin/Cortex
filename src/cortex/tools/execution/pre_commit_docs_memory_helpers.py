@@ -331,6 +331,25 @@ def build_docs_memory_bank_model(
     )
 
 
+async def run_ordered_docs_checks() -> ModelDict:
+    """Keep the same validations and return before the first blocking result."""
+    unavailable = JsonDict.model_validate({"status": "error", "valid": False})
+    timestamps = (
+        await run_single_validation(ValidateCheckTypeName.TIMESTAMPS, None)
+        or unavailable
+    )
+    if timestamps.get("valid") is not True:
+        return build_docs_memory_bank_model(timestamps, None, [])
+    roadmap = (
+        await run_single_validation(ValidateCheckTypeName.ROADMAP_SYNC, None)
+        or unavailable
+    )
+    if roadmap.get("valid") is not True:
+        return build_docs_memory_bank_model(timestamps, roadmap, [])
+    violations = await _roadmap_progress_consistency_violations(None)
+    return build_docs_memory_bank_model(timestamps, roadmap, violations)
+
+
 async def run_docs_and_memory_bank_sync_impl(
     ctx: MCPContext | None = None,
 ) -> ModelDict:

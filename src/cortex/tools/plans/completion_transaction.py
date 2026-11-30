@@ -30,7 +30,6 @@ from cortex.tools.plans.completion_transaction_io import (
     resolve_archive_paths,
     resolve_record_file,
     save_record_phase,
-    validate_record_consistency,
     write_owned_text,
 )
 from cortex.tools.plans.completion_transaction_models import (
@@ -39,6 +38,8 @@ from cortex.tools.plans.completion_transaction_models import (
     CompletionOperationRecord,
     CompletionPhase,
     PlanArchiveRequest,
+    ReversibleArchiveRequest,
+    uses_exact_transaction_bytes,
 )
 from cortex.tools.plans.completion_transaction_prepare import (
     completion_dependency_slug,
@@ -47,6 +48,9 @@ from cortex.tools.plans.completion_transaction_prepare import (
 from cortex.tools.plans.completion_transaction_recovery import (
     completed_state_present,
     rollback_completion,
+)
+from cortex.tools.plans.completion_transaction_validation import (
+    validate_record_consistency,
 )
 
 
@@ -77,6 +81,8 @@ def _success_result(
             if replay
             else "Plan archived as cancelled."
         )
+    if isinstance(record.request, ReversibleArchiveRequest):
+        message = "Reversible plan archive operation completed."
     return CompletePlanResult(
         status=OperationStatus.SUCCESS,
         message=message,
@@ -97,6 +103,7 @@ def _phase_for_file(key: CompletionFileKey) -> CompletionPhase:
     return {
         CompletionFileKey.PLAN: CompletionPhase.PLAN_WRITTEN,
         CompletionFileKey.ROADMAP: CompletionPhase.ROADMAP_WRITTEN,
+        CompletionFileKey.ARCHIVE_HISTORY: CompletionPhase.ARCHIVE_HISTORY_WRITTEN,
         CompletionFileKey.ACTIVE_CONTEXT: CompletionPhase.ACTIVE_WRITTEN,
         CompletionFileKey.PROGRESS: CompletionPhase.PROGRESS_WRITTEN,
     }[key]
@@ -111,7 +118,7 @@ async def _write_record_files(
 ) -> None:
     writer = (
         write_owned_exact_text
-        if isinstance(record.request, CancellationRequest)
+        if uses_exact_transaction_bytes(record.request)
         else write_owned_text
     )
     for item in record.files:
@@ -137,7 +144,7 @@ def _archive(project_root: Path, record: CompletionOperationRecord) -> None:
     plan_state = next(
         item for item in record.files if item.key == CompletionFileKey.PLAN
     )
-    exact = isinstance(record.request, CancellationRequest)
+    exact = uses_exact_transaction_bytes(record.request)
     if (
         not source.is_file()
         or hash_text(read_transaction_text(source, exact)) != plan_state.after_hash
@@ -304,10 +311,10 @@ async def _run_locked_transaction(
             return result, None
     record = _prepare_new_record(project_root, operations_root, path, request, op_id)
     completed_slug = completion_dependency_slug(project_root, operations_root, record)
-    result = await _execute_prepared(
-        project_root, operations_root, manager, path, record
+    return (
+        await _execute_prepared(project_root, operations_root, manager, path, record),
+        completed_slug,
     )
-    return result, completed_slug
 
 
 def _read_validated_record(
@@ -365,9 +372,14 @@ async def run_completion_transaction(
     ) = None,
 ) -> CompletePlanResult:
     """Finish a plan archive transaction or recover its interrupted prior attempt."""
+    from cortex.tools.plans.reversible_archive_recovery import (
+        require_clear_move_history,
+    )
+
     op_id = operation_id(request)
     try:
         async with completion_lock(project_root) as (manager, operations_root):
+            require_clear_move_history(operations_root, request.plan_file_name, op_id)
             result, completed_slug = await _run_locked_transaction(
                 project_root, request, manager, operations_root, op_id
             )

@@ -5,6 +5,7 @@ Handles reading memory bank files and writing with lock-guarding.
 
 from collections.abc import Callable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from cortex.core.constants import MemoryBankFile
 from cortex.core.exceptions import FileConflictError, FileLockTimeoutError
@@ -214,14 +215,56 @@ async def write_owned_exact_text(
     expected_exists: bool,
 ) -> None:
     """Use the byte-atomic document writer under the shared per-file lock."""
+    root = manager.project_root
+    lock = path.with_suffix(path.suffix + ".lock")
+    validate_contained_path(lock, root)
     if not expected_exists:
-        raise ValueError("Cancellation writes require an existing file")
+        path.parent.mkdir(parents=True, exist_ok=True)
+    await manager.acquire_lock(lock)
+    try:
+        if expected_exists and path.suffix == ".json":
+            _replace_history(root, path, content, expected_hash)
+        elif expected_exists:
+            _replace_exact_text(root, path, content, expected_hash)
+        else:
+            _create_exact_text(root, path, content)
+    finally:
+        await manager.release_lock(lock)
+
+
+def _create_exact_text(root: Path, path: Path, content: str) -> None:
+    validate_contained_path(path, root)
+    with TemporaryDirectory(dir=path.parent) as staging:
+        staged = Path(staging) / path.name
+        _ = staged.write_bytes(content.encode())
+        staged.chmod(0o600)
+        path.hardlink_to(staged)
+
+
+def _replace_history(root: Path, path: Path, content: str, expected_hash: str) -> None:
+    validate_contained_path(path, root)
+    with TemporaryDirectory(dir=path.parent) as staging:
+        staged = Path(staging) / path.name
+        _ = staged.write_bytes(content.encode())
+        staged.chmod(path.stat().st_mode)
+        if hash_text(path.read_bytes().decode()) != expected_hash:
+            raise ValueError(f"Archive history changed before write: {path}")
+        _ = staged.replace(path)
+
+
+async def remove_owned_exact_text(
+    manager: FileSystemManager, path: Path, expected_hash: str
+) -> None:
+    """Remove a file created by an interrupted exact transaction."""
     root = manager.project_root
     lock = path.with_suffix(path.suffix + ".lock")
     validate_contained_path(lock, root)
     await manager.acquire_lock(lock)
     try:
-        _replace_exact_text(root, path, content, expected_hash)
+        validate_contained_path(path, root)
+        if hash_text(path.read_bytes().decode()) != expected_hash:
+            raise ValueError(f"Recovery conflict: unrelated edit detected in {path}")
+        path.unlink()
     finally:
         await manager.release_lock(lock)
 

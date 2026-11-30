@@ -85,7 +85,7 @@ def _plan_error_invalid_operation(operation: str) -> str:
             "Invalid operation "
             f"'{operation}'. Use create, list, get, complete, register, enrich, "
             "graph, archive_completed, repair_status, continue_step, approve_step, "
-            "finalize_step, set_execution, mark_blocked, or archive_cancelled."
+            "finalize_step, set_execution, mark_blocked, archive_cancelled, archive_plan, or restore_plan."
         ),
         error="Invalid operation",
     ).model_dump_json()
@@ -531,6 +531,18 @@ async def _handle_special_plan_operations(
         from cortex.tools.plans.cancellation import archive_cancelled_plan
 
         return await archive_cancelled_plan(request.slug, request.content, ctx)
+    if op in {PlanToolOperation.ARCHIVE_PLAN, PlanToolOperation.RESTORE_PLAN}:
+        from cortex.tools.plans.completion_transaction_models import (
+            ReversibleArchiveAction,
+        )
+        from cortex.tools.plans.reversible_archive import move_reversible_plan
+
+        action = (
+            ReversibleArchiveAction.ARCHIVE
+            if op == PlanToolOperation.ARCHIVE_PLAN
+            else ReversibleArchiveAction.RESTORE
+        )
+        return await move_reversible_plan(request.slug, request.content, ctx, action)
     if op == PlanToolOperation.REPAIR_STATUS:
         from cortex.tools.plans.status_repair import repair_archived_plan_status
 
@@ -675,6 +687,10 @@ async def plan(
     with expected_sha256 (raw-byte digest), reason (nonempty), and dry_run
     (boolean). It archives the plan as CANCELLED, retires its live roadmap
     registration, and preserves historical roadmap references and dependencies.
+    ``archive_plan`` and ``restore_plan`` use ``content`` JSON with category,
+    reason and dry_run. Preview returns the exact approval and SHA-256 digests.
+    Apply requires approval_id and the digests approved in the protected host
+    policy. Reversible archives leave dependencies unsatisfied.
     ``source='canonical'`` (read-only) resolves list/get content from the
     git-verified canonical main worktree when this root is a linked worktree;
     every other operation and all writes stay bound to the local root and

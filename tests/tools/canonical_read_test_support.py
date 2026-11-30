@@ -5,6 +5,13 @@ from __future__ import annotations
 import subprocess
 from hashlib import sha256
 from pathlib import Path
+from shutil import copytree
+from unittest.mock import MagicMock
+
+import pytest
+
+from cortex.core import canonical_project
+from cortex.core.execution_env import ExecutionResult, LocalExecutionEnvironment
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -32,7 +39,7 @@ def commit_all(root: Path, message: str) -> str:
 
 
 def build_canonical_main(main: Path) -> None:
-    """Create a canonical main worktree with plans, results and artifacts."""
+    """Create a disposable repository with plans, results, and artifacts."""
 
     init_git_repo(main)
     memory_bank = main / ".cortex" / "memory-bank"
@@ -60,8 +67,39 @@ def build_canonical_main(main: Path) -> None:
     _ = commit_all(main, "base")
 
 
-def add_linked_worktree(main: Path, worktree: Path) -> None:
-    _ = _git(main, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
+def simulate_linked_project(
+    main: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Supply Git discovery responses for a plain directory of local fixtures."""
+    _ = copytree(main / ".cortex", local / ".cortex")
+    head = _git(main, "rev-parse", "HEAD")
+    main, local = main.resolve(), local.resolve()
+    common_dir = str(main / ".git")
+    git_responses: dict[tuple[str, ...], str] = {
+        ("rev-parse", "--git-common-dir"): common_dir,
+        ("rev-parse", "--path-format=absolute", "--git-common-dir"): common_dir,
+        ("worktree", "list", "--porcelain"): (
+            f"worktree {main}\nHEAD {head}\nbranch refs/heads/main\n\n"
+            f"worktree {local}\nHEAD {head}\ndetached\n\n"
+        ),
+    }
+    real_execution = LocalExecutionEnvironment()
+
+    def execute(tool: str, args: list[str], cwd: Path) -> ExecutionResult:
+        if tool == "git" and cwd.is_relative_to(local):
+            return ExecutionResult(
+                returncode=0,
+                stdout=git_responses[tuple(args)],
+                stderr="",
+                duration_ms=0,
+            )
+        return real_execution.execute(tool, args, cwd)
+
+    monkeypatch.setattr(
+        canonical_project,
+        "LocalExecutionEnvironment",
+        MagicMock(return_value=MagicMock(execute=execute)),
+    )
 
 
 def snapshot_tree(root: Path) -> dict[str, str]:

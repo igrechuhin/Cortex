@@ -66,6 +66,7 @@ def _slugs_with_status(
         for slug, node in graph.nodes.items()
         if node.status_recognized
         and node.status == wanted
+        and node.archive_category is None
         and (not active_only or not node.archived)
     )
 

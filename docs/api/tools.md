@@ -1324,10 +1324,40 @@ plan, or occupied archive destination is rejected. Use
 
 ---
 
+### plan(operation="archive_plan") and plan(operation="restore_plan")
+
+Use a reversible archive when an authorized operator needs to remove an active
+plan from the queue. Use `Deferred` for postponed work and `Reference` for plans
+retained for consultation. Both categories retain the plan and its history.
+Archived plans remain visible through `plan(operation="get")` and
+`plan(operation="list", include_archive=true)`. They stay out of the active
+count and Do queue, and their dependents still have an outstanding prerequisite.
+
+1. Preview the chosen operation with the exact bare `slug` and `content` JSON
+   containing `category` (`"Deferred"` or `"Reference"`), `reason`, and
+   `dry_run: true`. Review
+   the source, destination, and projected status returned in the preview.
+2. A host administrator adds the exact returned `approval` object to the JSON
+   array in `/etc/cortex-plan-archive-approvals.json`. The policy must be a
+   regular root-owned file beneath administrator-owned directories with no
+   group, world, or Cortex server write access.
+3. Apply the same operation with the same slug, category, and reason. Set
+   `dry_run: false` and copy `approval_id`, `expected_sha256`,
+   `expected_roadmap_sha256`, and `expected_history_sha256` from the approved
+   record. Use JSON `null` for a missing history file. Restore requires its
+   own preview and approval. Remove approvals from the host file when they
+   are no longer needed for the operation or its recovery.
+
+A verified repeat of a completed operation is safe. If Cortex reports that
+recovery needs the original operation, retry with that same approval. A
+changed plan, roadmap, or lifecycle history requires a fresh preview and
+approval. Restore computes the current status from prerequisites and verified
+operator holds while retaining the original execution owner.
+
 ### plan(operation="graph")
 
 Return the dependency graph for uniquely identified real plan documents. Archived
-plans remain vertices so a unique archived `status: DONE` dependency can satisfy
+plans remain vertices so a unique completed archive entry can satisfy
 an active plan. Only active plans with recognized `PENDING` or `READY` status are
 actionable; explicit `BLOCKED` plans remain blocked, and archived, in-progress,
 declined, custom-status, draft, and scaffolding documents are excluded from the
@@ -1335,7 +1365,8 @@ ready queue.
 
 `cancelled` lists plans whose status is `CANCELLED` or a recognized alias
 (`CANCELED`, `RETIRED`). Their dependency edges remain visible and dependents
-continue to report them as blockers.
+continue to report them as blockers. Deferred and Reference archive entries
+also leave dependencies outstanding.
 
 Duplicate slugs are not selected by traversal order. They appear in the
 `ambiguous` mapping with plans-root-relative candidate paths and cannot satisfy

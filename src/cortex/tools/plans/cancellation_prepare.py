@@ -68,25 +68,33 @@ def _cancel_status(before: bytes, expected_sha256: str) -> bytes:
         raise ValueError("Cancellation requires one recognized frontmatter status")
     if metadata.status == PlanStatus.DONE:
         raise ValueError("Completed plans cannot be archived as cancelled")
+    return replace_plan_status_scalar(before, PlanStatus.CANCELLED)
+
+
+def replace_plan_status_scalar(before: bytes, status: PlanStatus) -> bytes:
+    """Replace one status token while retaining its quotes, comments and line ending."""
     frontmatter, _ = document_metadata_bytes(before)
     matches = list(_STATUS.finditer(frontmatter or b""))
     if len(matches) != 1:
-        raise ValueError("Cancellation requires a unique scalar status line")
+        raise ValueError("Plan status update requires a unique scalar status line")
     start, end = matches[0].span("value")
-    return before[:start] + PlanStatus.CANCELLED.value.encode() + before[end:]
+    return before[:start] + status.value.encode() + before[end:]
 
 
-def _rewrite_roadmap_references(
+def rewrite_moved_plan_roadmap_links(
     before: str, roadmap: Path, source: Path, destination: Path, root: Path
 ) -> str:
+    """Rewrite retained Markdown and literal roadmap references after a move."""
     linked = rewrite_links(
         before.encode(), roadmap, roadmap, {source: destination}, root
     ).decode()
     # AI: The roadmap can use literal paths and references in inline code.
-    suffix = destination.relative_to(source.parent).as_posix()
+    plans = get_cortex_path(root, CortexResourceType.PLANS)
+    original = source.relative_to(plans).as_posix()
+    suffix = destination.relative_to(plans).as_posix()
     pattern = re.compile(
         r"(?<![\w./\\-])(?P<prefix>(?:\.\./|\.?cortex/)?plans/)"
-        + re.escape(source.name)
+        + re.escape(original)
         + r"(?=$|[\s`),.?#:>\]])"
     )
     lines = linked.split("\n")
@@ -101,7 +109,7 @@ def rewrite_cancelled_roadmap(
     """Remove the exact live registration and update preserved references."""
     line = find_live_plan_registration_line(before, source.relative_to(root).as_posix())
     without_live = before if line is None else remove_line_at(before, line)
-    after = _rewrite_roadmap_references(
+    after = rewrite_moved_plan_roadmap_links(
         without_live, roadmap, source, destination, root
     )
     return after, line

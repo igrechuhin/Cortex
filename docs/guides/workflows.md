@@ -102,51 +102,45 @@ Keep both off for standard MCP clients to avoid unnecessary tool-list expansion.
 
 ## 3. Code Quality Workflow
 
-**Goal:** Run pre-commit checks, fix quality issues, validate, then commit.
+**Goal** — Resolve the requested quality, test, coverage, or documentation issue.
 
-**Tool sequence:**
+Use Cortex Fix to verify the working inputs with `run_quality_gate()`.
+The requested scope determines which checks run. Markdown-only work uses
+Cortex rumdl and applicable docs validation without a build or test suite.
+Source scopes run independent formatting, lint, Markdown, and structural checks
+before applicable documentation checks, type and build checks, and the full suite.
 
-0. **Submodule-first routing** (required when submodules are dirty).
+Submodule-first routing applies when submodules have local changes. Use the
+Fix input probe, or inspect the checkout with `git submodule foreach` for an
+equivalent read-only diagnosis. Bind each dirty submodule and run its Fix loop
+first. Keep its local changes and preserve the requested scope.
 
-   - Check submodules with `git submodule foreach 'git status --short'`.
-   - If any submodule has changes, run its fix loop first and get it green before running root checks.
-   - Treat uncommitted submodule changes as fix scope, not immediate failure.
+When `status` is `running`, poll the same job on the same native MCP
+connection. Stop on the first terminal blocking check. Repair the one
+diagnostic with the appropriate agent and restart all applicable checks after
+confirming the working inputs changed. The agent does not run a second gate.
+Stop after repeated inputs, an unrepairable blocker, or max 3 attempts. Fix
+leaves staging, commit creation, and publication outside its scope.
 
-1. **`run_quality_gate()`** – Zero-arg Phase A gate (fix_errors, format, type_check, quality, tests, markdown lint). Optional `test_timeout` / `coverage_threshold` come from the `pipeline_handoff` task file for `commit` / `checks`, not from JSON the client must forward.
+Apply these integrity NO-GO safeguards while repairing:
 
-   **Output:** Terminal results include `preflight_passed` and per-check outcomes. If checks remain active after the bounded 20-second wait, the response has `status: "running"`, `job_id`, and `result_file`. Call `run_quality_gate()` again with the same configuration to resume that job, including with the default `force_fresh: true`; do not start another worker or treat a pending response as a pass.
+- Never introduce duplicate function/class definitions.
+- Never use `TYPE_CHECKING` workarounds or introduce circular imports.
+- Never leave syntax-invalid Python.
+- Post-fix validation for changed Python modules uses the project interpreter.
+  Check syntax with `.venv/bin/python -m py_compile <module_path>` and test
+  importability with `PYTHONPATH=src .venv/bin/python -c "import <module_import_path>"`.
+  Using any other interpreter is a critical error.
+- If an attempt introduces regressions, roll back that attempt and preserve
+  unrelated work.
 
-2. If a check fails:
-   - **`autofix()`** for the bundled auto-fix pass, then re-run **`run_quality_gate()`**.
-   - **fix_markdown_lint**(`include_untracked_markdown`: true) for markdown-only follow-ups.
-   - Re-run **`run_quality_gate()`** until all pass.
-   - Apply integrity NO-GO safeguards during fix loops:
-     - never introduce duplicate function/class definitions
-     - never use `TYPE_CHECKING` import workarounds
-     - never introduce circular imports; extract shared code instead
-     - never leave syntax-invalid Python in the tree
-   - Post-fix validation before success:
-     - run `.venv/bin/python -m py_compile <module_path>` for each changed Python module
-     - run `PYTHONPATH=src .venv/bin/python -c "import <module_import_path>"` for each changed module
-     - `.venv/bin/python` is mandatory for these checks; using any other interpreter is a critical error
-   - If a fix iteration introduces new failures, roll back that attempt and retry with a different approach (max 3 attempts).
-
-3. **validate** – Optional: `check_type="timestamps"` or `"roadmap_sync"` for memory bank consistency.
-
-4. Commit and push (outside Cortex; or use commit pipeline prompts that call these tools).
-
-**Decision points:**
-
-- If `status` is `running`, resume the existing job before interpreting `preflight_passed`. For a terminal result with `preflight_passed: false`, inspect `checks` and fix the failing check before re-running.
-- For coverage below threshold with zero failing tests, the dedicated 📈 coverage target owns uplift. The `@fix-coverage` subagent runs FIRST in `target=all` (before quality/tests/docs), reads `coverage_gaps` from `pipeline_handoff`, writes tests for the top uncovered files, and verifies with `run_quality_gate()`. The tests target handles only assertion failures and subprocess crashes.
-- Coverage-target exits must carry bounded telemetry in the fix handoff/report: `status`, `iterations`, `prior_coverage`, `final_coverage`, `coverage_delta`, `tests_added`, and `blocker_reason` when uplift is no longer feasible.
-
-**Error recovery:**
-
-- Formatter/linter errors: run the corresponding fix check, then verify with the same check again.
-- Test failures: fix code or tests, then re-run tests; do not skip.
-- Coverage below threshold: invoke `@fix-coverage` (or run `/cortex/fix coverage` / `/cortex/fix all`). The subagent picks top uncovered files from `coverage_gaps`, writes tests in batches, re-runs **`run_quality_gate()`**, and reports either `tests_added` with `final_coverage >= threshold` or a concrete `blocker_reason` within the max-iteration cap.
-- Crashed pipeline run: call `pipeline_handoff(operation="resume", pipeline="commit")` (or the relevant pipeline). The returned `ResumePlan` lists `completed_phases` to skip and the `frontier_phase`; resume at the next phase instead of restarting. `session()` surfaces interrupted runs in `incomplete_pipelines`. See [Error Recovery — Pipeline Crash Recovery](error-recovery.md#pipeline-crash-recovery-resume).
+For coverage below threshold with zero failing tests, `@fix-coverage` uses
+`coverage_gaps` and the measured test result supplied by the coordinator.
+Coverage repair is available through the all and coverage targets. Standalone
+quality and tests report the coverage blocker without expanding their repair scope.
+Report measured `final_coverage`, `coverage_delta`, and `tests_added` where
+applicable, or a concrete `blocker_reason`. Record the effective threshold from
+the verified worker. A missing measurement does not establish coverage success.
 
 ---
 

@@ -9,9 +9,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from cortex.core.context_logging import MCPContext
+from cortex.core.execution_env import LocalExecutionEnvironment
 from cortex.core.models import ModelDict
 from cortex.core.quality_gate_config import ProjectQualityGateConfig
 from cortex.tools.execution import pre_commit_final_adapter as adapter
+from cortex.tools.execution import pre_commit_zero_arg_tools as public_gate
 from cortex.tools.execution.pre_commit_final_tree import StagedCandidate
 from cortex.tools.execution.pre_commit_final_worker_proof import (
     attach_worker_proof,
@@ -19,6 +21,7 @@ from cortex.tools.execution.pre_commit_final_worker_proof import (
     verify_worker_proof,
     worker_challenge_env,
 )
+from cortex.tools.execution.pre_commit_ordered import OrderedGate, ordered_gate
 from cortex.tools.execution.pre_commit_ownership import current_owner
 
 
@@ -216,3 +219,86 @@ async def test_local_commit_consumes_owned_receipt_once(
     again = await staged_gate("commit-staged-final", 0.90)
     assert again["status"] == "error"
     writer.assert_called_once()
+
+
+def _public_worker(job: Path) -> Callable[..., Awaitable[ModelDict]]:
+    async def invoke(*args: object) -> ModelDict:
+        del args
+        payload = _worker()
+        worker_result = cast(dict[str, object], payload["result"])
+        mandatory = cast(list[str], worker_result["checks_performed"])
+        mandatory.extend(
+            ("static_parity", "build_parity", "docs", "markdown", "candidate")
+        )
+        worker_result["full_suite_validated"] = True
+        assert ordered_gate.get() is OrderedGate.COMMIT
+        payload["owner"] = current_owner()
+        (challenge,) = worker_challenge_env().values()
+        with final_worker_challenge(challenge, worker=True):
+            attach_worker_proof(job, payload)
+        _ = job.write_text(json.dumps(payload))
+        return {"status": "success", "preflight_passed": True}
+
+    return invoke
+
+
+@pytest.fixture
+def public_ordered_gate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> tuple[Callable[[str], Awaitable[ModelDict]], MagicMock, AsyncMock]:
+    job = tmp_path / "ordered-worker.json"
+    ctx = _configure_adapter(monkeypatch, tmp_path, job)
+    write = MagicMock(return_value="test-commit")
+    monkeypatch.setattr(adapter, "commit_verified_tree", write)
+    monkeypatch.setattr(public_gate, "get_current_project_root", lambda: tmp_path)
+
+    spawn = AsyncMock(side_effect=_public_worker(job))
+    monkeypatch.setattr(public_gate, "_spawn_and_poll_phase_a", spawn)
+
+    async def call(intent: str) -> ModelDict:
+        config = (
+            30,
+            0.90,
+            True,
+            {
+                "gate_intent": intent,
+                "commit_message": "test candidate",
+                "candidate_tree": "candidate-tree",
+            },
+        )
+        monkeypatch.setattr(
+            public_gate, "_read_quality_gate_config", MagicMock(return_value=config)
+        )
+        return await public_gate.run_quality_gate_inner(
+            ctx, LocalExecutionEnvironment()
+        )
+
+    return call, write, spawn
+
+
+@pytest.mark.asyncio
+async def test_public_quality_entry_commits_only_owned_tree_once(
+    public_ordered_gate: tuple[
+        Callable[[str], Awaitable[ModelDict]], MagicMock, AsyncMock
+    ],
+) -> None:
+    call, write, spawn = public_ordered_gate
+
+    early = await call("commit-ordered-final")
+    assert early["preflight_passed"] is False
+    write.assert_not_called()
+
+    result = await call("ordered-final")
+    assert result["staged_final_authorized"] is True
+    assert result["candidate_tree"] == "candidate-tree"
+
+    optional = await call("verify-staged-final")
+    assert optional["preflight_passed"] is False
+
+    committed = await call("commit-ordered-final")
+    assert committed["commit_sha"] == "test-commit"
+    assert committed["committed_tree"] == "candidate-tree"
+    repeated = await call("commit-ordered-final")
+    assert repeated["preflight_passed"] is False
+    write.assert_called_once()
+    spawn.assert_awaited_once()

@@ -14,6 +14,7 @@ from cortex.core.exceptions import (
 from cortex.core.file_system import FileSystemManager
 from cortex.core.models import OperationStatus, PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_archive_category import reversible_archive_category
 from cortex.core.plan_identity import build_plan_identity_index
 from cortex.core.plan_metadata import read_plan_status_metadata
 from cortex.core.usage_context import get_or_resolve_project_root
@@ -71,6 +72,9 @@ def _validate_repair_target(root: Path, path: Path) -> str | None:
         return "Status repair is restricted to archived plans"
     if path.relative_to(archive_root).parts[0] == CANCELLED_ARCHIVE_SUBDIR:
         return "Cancelled archive records cannot be repaired to DONE"
+    plans_root = get_cortex_path(root, CortexResourceType.PLANS)
+    if reversible_archive_category(path.relative_to(plans_root).as_posix()) is not None:
+        return "Reversible archive records must be restored before status changes"
     validate_contained_path(path, archive_root)
     if not path.is_file():
         return "Status repair target is not a regular file"

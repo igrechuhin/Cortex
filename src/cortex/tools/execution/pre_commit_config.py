@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import cast
 
@@ -22,27 +23,57 @@ def _merge_task_data(data: object, defaults: dict[str, object]) -> dict[str, obj
     return merged
 
 
-def read_pipeline_phase_config(
+def _read_pipeline_task(
     root: Path,
     pipeline: str,
     phase: str,
     defaults: dict[str, object],
-) -> dict[str, object]:
-    """Read config for a pipeline phase from its task file. Falls back to defaults."""
+) -> tuple[dict[str, object], int | None]:
     from cortex.tools.session.pipeline_handoff_session import get_session_id
 
     session_id = get_session_id(root, mint=False)
     if not session_id:
-        return defaults
+        return defaults, None
     session_root = get_cortex_path(root, CortexResourceType.SESSION)
     task_path = session_root / session_id / pipeline / f"{phase}-task.json"
-    if not task_path.exists():
-        return defaults
     try:
-        data: object = json.loads(task_path.read_text())
+        with task_path.open(encoding="utf-8") as task:
+            data: object = json.load(task)
+            # AI: Read the timestamp of the same file snapshot as the JSON.
+            written = os.fstat(task.fileno()).st_mtime_ns
     except (OSError, json.JSONDecodeError):
-        return defaults
-    return _merge_task_data(data, defaults)
+        return defaults, None
+    return _merge_task_data(data, defaults), written
+
+
+def read_pipeline_phase_config(
+    root: Path, pipeline: str, phase: str, defaults: dict[str, object]
+) -> dict[str, object]:
+    """Read config for a pipeline phase from its task file. Falls back to defaults."""
+    return _read_pipeline_task(root, pipeline, phase, defaults)[0]
+
+
+def prefer_newer_fix_checks(
+    root: Path,
+    defaults: dict[str, object],
+    commit: dict[str, object],
+    fix_intents: tuple[str, ...],
+) -> dict[str, object]:
+    """Use the latest explicit Fix scope without removing the Commit task."""
+    fix, fix_time = _read_pipeline_task(root, "fix", "checks", defaults)
+    intent = fix.get("gate_intent")
+    if fix_time is None or intent is None:
+        return commit
+    current_commit, commit_time = _read_pipeline_task(
+        root, "commit", "checks", defaults
+    )
+    if commit_time is not None and commit_time > fix_time:
+        return current_commit
+    # AI: An explicit Fix task must never activate a stale Commit authorization,
+    # even when the newer scope is malformed or shares the same timestamp.
+    if intent not in fix_intents:
+        raise ValueError("Unsupported Fix quality gate scope")
+    return fix
 
 
 def as_int(value: object, default: int) -> int:

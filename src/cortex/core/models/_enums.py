@@ -141,6 +141,8 @@ class PlanToolOperation(str, Enum):
     GRAPH = "graph"
     ARCHIVE_COMPLETED = "archive_completed"
     ARCHIVE_CANCELLED = "archive_cancelled"
+    ARCHIVE_PLAN = "archive_plan"
+    RESTORE_PLAN = "restore_plan"
     CONTINUE_STEP = "continue_step"
     APPROVE_STEP = "approve_step"
     FINALIZE_STEP = "finalize_step"

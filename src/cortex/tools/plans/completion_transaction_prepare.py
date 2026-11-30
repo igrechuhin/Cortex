@@ -37,6 +37,7 @@ from cortex.tools.plans.completion_transaction_models import (
     CompletionRequest,
     PlanArchiveRequest,
     PreparedCompletionFile,
+    ReversibleArchiveRequest,
 )
 from cortex.tools.plans.entries_content import extract_plan_path_from_bullet
 from cortex.tools.plans.register_artifact_graph import replace_plan_frontmatter_status
@@ -151,7 +152,7 @@ def _persist_file_record(
     return CompletionFileRecord(
         key=prepared.key,
         relative_path=prepared.path.relative_to(project_root).as_posix(),
-        before_exists=True,
+        before_exists=prepared.before_exists,
         before_hash=hash_text(prepared.before),
         after_hash=hash_text(prepared.after),
         before_payload=before_name,
@@ -181,6 +182,8 @@ def completion_dependency_slug(
     project_root: Path, operations_root: Path, record: CompletionOperationRecord
 ) -> str | None:
     """Identify the completed dependency even when no plan file is archived."""
+    if isinstance(record.request, ReversibleArchiveRequest):
+        return None
     if record.request.plan_file_name is not None:
         return Path(record.request.plan_file_name).stem
     if record.roadmap_line_removed is None:
@@ -319,14 +322,23 @@ def _new_operation_record(
     )
 
 
-def prepare_record(
-    project_root: Path,
-    operations_root: Path,
-    request: PlanArchiveRequest,
-) -> CompletionOperationRecord:
-    """Prevalidate every input/read/destination and persist immutable payloads."""
+def _prepare_record_contents(project_root: Path, request: PlanArchiveRequest) -> tuple[
+    Path | None,
+    Path | None,
+    list[PreparedCompletionFile],
+    tuple[int | None, int | None, int | None],
+]:
     prepared_files: list[PreparedCompletionFile]
-    if isinstance(request, CancellationRequest):
+    if isinstance(request, ReversibleArchiveRequest):
+        from cortex.tools.plans.reversible_archive_prepare import (
+            prepare_reversible_archive,
+        )
+
+        move = prepare_reversible_archive(project_root, request)
+        source, destination = move.paths.source, move.paths.destination
+        prepared_files = move.files
+        line_numbers = (move.roadmap_line_removed, None, None)
+    elif isinstance(request, CancellationRequest):
         from cortex.tools.plans.cancellation_prepare import prepare_cancellation
 
         prepared = prepare_cancellation(project_root, request)
@@ -337,6 +349,17 @@ def prepare_record(
         prepared_files = []
         source, destination = _append_plan_record(project_root, request, prepared_files)
         line_numbers = _append_memory_records(project_root, request, prepared_files)
+    return source, destination, prepared_files, line_numbers
+
+
+def prepare_record(
+    project_root: Path,
+    operations_root: Path,
+    request: PlanArchiveRequest,
+) -> CompletionOperationRecord:
+    """Prevalidate every input/read/destination and persist immutable payloads."""
+    prepared = _prepare_record_contents(project_root, request)
+    source, destination, prepared_files, line_numbers = prepared
     op_id = operation_id(request)
     files = [
         _persist_file_record(project_root, operations_root, op_id, prepared)

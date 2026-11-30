@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib
 import json
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -16,20 +15,8 @@ from cortex.tools.optimization.propose_framework_optimization import (
 _VALID_MDC = "---\ndescription: Session-observed fix\n---\n\nBody.\n"
 
 
-def _init_git_repo(root: Path) -> None:
-    for args in (
-        ["git", "init", "-q"],
-        ["git", "config", "user.email", "test@example.com"],
-        ["git", "config", "user.name", "Test"],
-    ):
-        _ = subprocess.run(args, cwd=root, check=True, capture_output=True)
-    _ = (root / "README.md").write_text("seed\n", encoding="utf-8")
-    _ = subprocess.run(
-        ["git", "add", "README.md"], cwd=root, check=True, capture_output=True
-    )
-    _ = subprocess.run(
-        ["git", "commit", "-q", "-m", "seed"], cwd=root, check=True, capture_output=True
-    )
+# cspell:ignore usefixtures
+pytestmark = pytest.mark.usefixtures("plain_optimization_directory")
 
 
 def _patch_project_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -54,7 +41,6 @@ def _patch_project_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None
 async def test_tool_success_end_to_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _init_git_repo(tmp_path)
     _patch_project_root(monkeypatch, tmp_path)
     changes_json = json.dumps(
         [{"relative_path": ".cortex/rules/general/fix.mdc", "new_content": _VALID_MDC}]
@@ -76,7 +62,6 @@ async def test_tool_success_end_to_end(
 async def test_tool_self_test_failure_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _init_git_repo(tmp_path)
     _patch_project_root(monkeypatch, tmp_path)
     changes_json = json.dumps(
         [

@@ -19,6 +19,8 @@ from cortex.core.exceptions import FileLockTimeoutError
 from cortex.core.file_system import FileSystemManager
 from cortex.core.models import PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_archive_category import reversible_archive_category
+from cortex.core.plan_identity import is_reversibly_archived
 from cortex.core.plan_metadata import (
     PlanStatusMetadata,
     read_plan_status_metadata,
@@ -253,10 +255,24 @@ def _registration_metadata(raw: str) -> PlanStatusMetadata:
     return metadata
 
 
+def _reject_reversible_archive_registration(root: Path, plan: Path | None) -> None:
+    if plan is None:
+        return
+    plans = get_cortex_path(root, CortexResourceType.PLANS)
+    if not plan.is_relative_to(plans):
+        return
+    relative = plan.relative_to(plans).as_posix()
+    if reversible_archive_category(relative) is not None or is_reversibly_archived(
+        plans, plan.stem
+    ):
+        raise ValueError("An archived plan must be restored before registration")
+
+
 def resolve_registration_status(
     root: Path, plan_path: Path | None, requested: str
 ) -> tuple[str, str | None]:
     """Resolve one effective row/frontmatter status from the original plan read."""
+    _reject_reversible_archive_registration(root, plan_path)
     requested_status = resolve_plan_status_token(requested)
     if plan_path is None or not plan_path.is_file():
         if requested_status == PlanStatus.BLOCKED:

@@ -14,7 +14,10 @@ from cortex.core.file_system import FileSystemManager
 from cortex.core.models import PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.tools.plans.completion_content import find_roadmap_bullet_line
-from cortex.tools.plans.completion_io import write_owned_exact_text
+from cortex.tools.plans.completion_io import (
+    remove_owned_exact_text,
+    write_owned_exact_text,
+)
 from cortex.tools.plans.completion_transaction_io import (
     hash_text,
     read_payload,
@@ -31,6 +34,9 @@ from cortex.tools.plans.completion_transaction_models import (
     CompletionFileRecord,
     CompletionOperationRecord,
     CompletionPhase,
+    CompletionRequest,
+    ReversibleArchiveRequest,
+    uses_exact_transaction_bytes,
 )
 from cortex.tools.plans.register_artifact_graph import replace_plan_frontmatter_status
 
@@ -45,8 +51,8 @@ def _restore_archive(project_root: Path, record: CompletionOperationRecord) -> N
     plan_state = next(
         item for item in record.files if item.key == CompletionFileKey.PLAN
     )
-    if isinstance(record.request, CancellationRequest):
-        _restore_cancelled_archive(source, destination, plan_state)
+    if uses_exact_transaction_bytes(record.request):
+        _restore_exact_archive(source, destination, plan_state)
         return
     if source.exists():
         raise ValueError("Recovery conflict: plan exists in source and archive")
@@ -55,7 +61,7 @@ def _restore_archive(project_root: Path, record: CompletionOperationRecord) -> N
     _ = destination.replace(source)
 
 
-def _restore_cancelled_archive(
+def _restore_exact_archive(
     source: Path, destination: Path, plan_state: CompletionFileRecord
 ) -> None:
     archive_hash = None
@@ -83,11 +89,15 @@ async def _restore_files(
     manager: FileSystemManager,
     record: CompletionOperationRecord,
 ) -> None:
-    exact = isinstance(record.request, CancellationRequest)
+    exact = uses_exact_transaction_bytes(record.request)
     writer = write_owned_exact_text if exact else write_owned_text
     for item in reversed(record.files):
         target = resolve_record_file(project_root, item)
         before = read_payload(operations_root, item.before_payload)
+        if not item.before_exists:
+            if target.exists():
+                await remove_owned_exact_text(manager, target, item.after_hash)
+            continue
         current_hash = hash_text(read_transaction_text(target, exact))
         if current_hash == item.before_hash:
             continue
@@ -130,8 +140,28 @@ def completed_state_present(
 ) -> bool:
     """Verify semantic completion while allowing unrelated later file edits."""
     request = record.request
+    if isinstance(request, ReversibleArchiveRequest):
+        from cortex.tools.plans.reversible_archive_recovery import (
+            reversible_state_present,
+        )
+
+        return reversible_state_present(project_root, record, request)
     if isinstance(request, CancellationRequest):
         return _cancelled_state_present(project_root, record)
+    if not _completion_entries_present(project_root, request):
+        return False
+    if record.archive_destination is None:
+        return True
+    resolved = resolve_archive_paths(project_root, record)
+    assert resolved is not None
+    source, destination = resolved
+    if not destination.is_file() or source.exists():
+        return False
+    content = destination.read_text(encoding="utf-8")
+    return replace_plan_frontmatter_status(content, PlanStatus.DONE) == content
+
+
+def _completion_entries_present(project_root: Path, request: CompletionRequest) -> bool:
     mem = get_cortex_path(project_root, CortexResourceType.MEMORY_BANK)
     roadmap = read_required_text(mem / MemoryBankFile.ROADMAP, mem)
     active = read_required_text(mem / MemoryBankFile.ACTIVE_CONTEXT, mem)
@@ -147,15 +177,7 @@ def completed_state_present(
         progress = read_required_text(mem / MemoryBankFile.PROGRESS, mem)
         if f"- {request.progress_entry}" not in progress.splitlines():
             return False
-    if record.archive_destination is None:
-        return True
-    resolved = resolve_archive_paths(project_root, record)
-    assert resolved is not None
-    source, destination = resolved
-    if not destination.is_file() or source.exists():
-        return False
-    content = destination.read_text(encoding="utf-8")
-    return replace_plan_frontmatter_status(content, PlanStatus.DONE) == content
+    return True
 
 
 def _cancelled_state_present(root: Path, record: CompletionOperationRecord) -> bool:

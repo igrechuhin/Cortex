@@ -10,6 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from cortex.core.models._enums import PlanExecutionMode, PlanStatus
 from cortex.core.operator_plan_holds import read_operator_plan_holds
+from cortex.core.plan_archive_category import (
+    ReversibleArchiveCategory,
+    reversible_archive_category,
+)
 from cortex.core.plan_identity import (
     PlanFileRow,
     build_plan_identity_index,
@@ -43,6 +47,7 @@ class PlanNode(BaseModel):
         default=False, description="Whether the declared status is canonical or legacy"
     )
     archived: bool = Field(default=False, description="Whether the plan is archived")
+    archive_category: ReversibleArchiveCategory | None = None
     relative_path: str = Field(default="", description="Path relative to plans root")
     execution: PlanExecutionMode = Field(
         default=PlanExecutionMode.AGENT,
@@ -55,6 +60,15 @@ class PlanNode(BaseModel):
 
     operator_hold: str | None = None
     has_partial_progress: bool = False
+
+    @property
+    def satisfies_dependency(self) -> bool:
+        """Only genuine completion can authorize work on a dependent plan."""
+        return (
+            self.archive_category is None
+            and self.status_recognized
+            and self.status == PlanStatus.DONE
+        )
 
     @property
     def effective_status(self) -> PlanStatus:
@@ -198,7 +212,11 @@ def resolve_upstream_plans(plan_slug: str, plans_dir: Path) -> list[str]:
         content = row.path.read_text(encoding="utf-8")
         for dep in _parse_depends_on(content):
             visit(dep)
-        if slug != plan_slug and _is_done_plan(content):
+        if (
+            slug != plan_slug
+            and reversible_archive_category(row.relative_path) is None
+            and _is_done_plan(content)
+        ):
             resolved.append(slug)
 
     visit(plan_slug)
@@ -307,6 +325,7 @@ def _load_raw_nodes_and_edges(
             raw_status=metadata.raw_token,
             status_recognized=metadata.recognized,
             archived=row.archived,
+            archive_category=reversible_archive_category(row.relative_path),
             relative_path=row.relative_path,
             execution=_parse_plan_execution(text),
             operator_hold=holds.get(str(row.path.resolve())) if holds else None,
@@ -318,11 +337,7 @@ def _load_raw_nodes_and_edges(
 
 
 def _apply_blocked_by(nodes: dict[str, PlanNode]) -> dict[str, PlanNode]:
-    done_slugs = {
-        slug
-        for slug, node in nodes.items()
-        if node.status_recognized and node.status == PlanStatus.DONE
-    }
+    done_slugs = {slug for slug, node in nodes.items() if node.satisfies_dependency}
     blocked_by_map: dict[str, list[str]] = {}
     for slug, node in nodes.items():
         blockers: list[str] = []

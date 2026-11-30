@@ -1,99 +1,5 @@
 # Cortex Operations Log
 
-## [2026-09-08T19:07] plan | Created plan: Mini ·4
-
-## [2026-09-08T19:07] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T19:07] plan | Created plan: Test Plan ·2
-
-## [2026-09-08T19:11] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T19:13] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T19:14] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T19:15] plan | Created plan: Mini
-
-## [2026-09-08T19:15] plan | Created plan: Mini ·2
-
-## [2026-09-08T19:15] plan | Created plan: Mini ·3
-
-## [2026-09-08T19:15] plan | Created plan: Demo Plan
-
-## [2026-09-08T19:15] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T19:15] plan | Created plan: Mini ·4
-
-## [2026-09-08T19:15] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T19:15] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T19:15] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T19:15] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T19:19] plan | Created plan: Demo Plan
-
-## [2026-09-08T19:19] plan | Created plan: Mini
-
-## [2026-09-08T19:19] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T19:19] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T19:19] plan | Created plan: Mini ·2
-
-## [2026-09-08T19:19] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T19:19] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T19:19] plan | Created plan: Mini ·3
-
-## [2026-09-08T19:19] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T19:19] plan | Created plan: Mini ·4
-
-## [2026-09-08T19:22] plan | Created plan: Test Plan
-
-## [2026-09-08T19:22] plan | Created plan: Test Plan ·2
-
-## [2026-09-08T19:22] plan | Created plan: Demo Plan
-
-## [2026-09-08T19:22] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T19:22] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T19:22] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T19:22] plan | Created plan: Mini
-
-## [2026-09-08T19:22] plan | Created plan: Mini ·2
-
-## [2026-09-08T19:22] plan | Created plan: Mini ·3
-
-## [2026-09-08T19:22] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T19:22] plan | Created plan: Mini ·4
-
-## [2026-09-08T19:22] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T19:22] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T19:26] plan | Created plan: Mini
-
-## [2026-09-08T19:26] plan | Created plan: Demo Plan
-
-## [2026-09-08T19:26] plan | Created plan: Mini ·2
-
-## [2026-09-08T19:26] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T19:26] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T19:26] plan | Created plan: Mini ·3
-
-## [2026-09-08T19:26] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T19:26] plan | Created plan: Mini ·4
-
 ## [2026-09-08T19:26] plan | Created plan: Demo Plan ·5
 
 ## [2026-09-08T19:26] plan | Created plan: Demo Plan ·6
@@ -2295,3 +2201,113 @@ Excluded rotating Cortex lease and telemetry metadata from Swift test fingerprin
 ## [2026-11-29T12:57] lint | Quality gate passed
 
 ## [2026-11-29T13:04] lint | Quality gate passed
+
+## [2026-11-30T17:24] plan | Created plan: Restart ordered Cortex Commit checks
+
+## [2026-11-30T17:25] plan | Created plan: Restart ordered Cortex Commit checks
+
+## [2026-11-30T17:27] plan | Created plan: Restart scoped Cortex Fix checks
+
+## [2026-11-30T17:28] plan | Created plan: Restart scoped Cortex Fix checks
+
+## [2026-11-30T17:34] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-30T17:42] lint | Quality gate failed
+
+## [2026-11-30T17:50] lint | Quality gate failed
+
+## [2026-11-30T17:58] lint | Quality gate failed
+
+## [2026-11-30T18:07] lint | Quality gate failed
+
+## [2026-11-30T18:09] lint | Quality gate failed
+
+## [2026-11-30T18:15] lint | Quality gate failed
+
+## [2026-11-30T18:17] lint | Quality gate passed
+
+## [2026-11-30T18:22] lint | Quality gate passed
+
+## [2026-11-30T18:23] plan | Completed plan: Restart ordered Cortex Commit checks
+
+Ordered shared verification now stops at the first blocker and both Cortex Commit entries restart from the first check after a repair. The authenticated worker and Git reference guard bind local commit creation to the exact final candidate. Full native quality passed with 9,104 tests and 92.20% coverage. A fresh MCP connection verified scoped rumdl and stale authorization routing.
+
+## [2026-11-30T18:25] plan | Created plan: Archive and restore Deferred plans
+
+## [2026-11-30T18:25] plan | Created plan: Archive and restore Reference plans
+
+## [2026-11-30T18:45] lint | Quality gate failed
+
+## [2026-11-30T18:49] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-30T18:50] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-30T18:53] lint | Quality gate passed
+
+## [2026-11-30T19:03] lint | Quality gate failed
+
+## [2026-11-30T19:04] lint | Quality gate passed
+
+## [2026-11-30T19:14] lint | Quality gate passed
+
+## [2026-11-30T19:23] plan | Completed plan: Restart scoped Cortex Fix checks
+
+Both public Cortex Fix paths now run one ordered verification pass per scope, stop at the first blocker, and restart after a targeted repair changes the input. Markdown and docs profiles avoid build and suite starts. Coverage reporting uses completed measured evidence against the unchanged project threshold. Source-backed ordered-all passed 9,070 tests at 92.20% coverage, and 169 focused cases passed.
+
+## [2026-11-30T19:36] lint | Quality gate failed
+
+## [2026-11-30T19:41] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-11-30T19:44] lint | Quality gate failed
+
+## [2026-11-30T19:47] lint | Quality gate failed
+
+## [2026-11-30T19:56] lint | Quality gate failed
+
+## [2026-11-30T20:10] lint | Quality gate passed
+
+## [2026-11-30T20:30] plan | Completed plan: Archive and restore Deferred plans
+
+Added operator-approved Deferred archive and restore using the shared recovery journal. Preserves plan history, links and outstanding dependencies and restores current status. Native quality passed with 9,096 tests and 92.22% coverage.
+
+## [2026-11-30T20:38] lint | Quality gate failed
+
+## [2026-11-30T20:51] lint | Quality gate passed
+
+## [2026-11-30T21:00] lint | Quality gate passed
+
+## [2026-11-30T21:02] lint | Quality gate passed
+
+## [2026-11-30T21:15] lint | Quality gate passed
+
+## [2026-11-30T21:22] lint | Quality gate failed
+
+## [2026-11-30T21:23] lint | Quality gate passed
+
+## [2026-11-30T21:32] lint | Quality gate failed
+
+## [2026-11-30T21:34] lint | Quality gate failed
+
+## [2026-11-30T21:40] lint | Quality gate passed
+
+## [2026-11-30T21:53] lint | Quality gate passed
+
+## [2026-11-30T22:02] lint | Quality gate failed
+
+## [2026-11-30T22:04] lint | Quality gate passed
+
+## [2026-11-30T22:05] lint | Quality gate passed
+
+## [2026-11-30T22:19] plan | Completed plan: Archive and restore Reference plans
+
+Completed the verified operator-authorized Reference archive and restore lifecycle. The native serial gate passed all 12 checks with 9,088 tests passed, four skipped, zero timeouts, and 91.99% coverage against the unchanged 90% threshold. The 34 approved legacy worktree fixtures were excluded, and the Git guard recorded zero attempts.
+
+## [2026-11-30T22:36] lint | Quality gate failed

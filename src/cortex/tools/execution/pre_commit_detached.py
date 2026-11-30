@@ -99,9 +99,11 @@ def compute_args_hash(
 ) -> str:
     """Deterministic hash of call arguments for result file naming."""
     from cortex.tools.execution.pre_commit_final_worker_proof import challenge_id
+    from cortex.tools.execution.pre_commit_ordered import ordered_gate
     from cortex.tools.execution.pre_commit_test_reuse import gate_intent_json
 
     intent = gate_intent_json()
+    ordered = ordered_gate.get()
     final_challenge = challenge_id()
     key = json.dumps(
         {
@@ -112,6 +114,7 @@ def compute_args_hash(
             "markdown": include_markdown,
             **({"test_filter": test_filter} if test_filter is not None else {}),
             **({"gate_intent": intent} if intent is not None else {}),
+            **({"ordered_gate": ordered} if ordered is not None else {}),
             **({"final_challenge": final_challenge} if final_challenge else {}),
         },
         sort_keys=True,

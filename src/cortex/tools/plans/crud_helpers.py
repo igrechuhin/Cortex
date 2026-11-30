@@ -7,8 +7,13 @@ import re
 from pathlib import Path
 
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_archive_category import reversible_archive_category
 from cortex.core.plan_frontmatter_normalize import normalize_plan_frontmatter
-from cortex.core.plan_identity import find_plan_slug_paths, iter_plan_file_rows
+from cortex.core.plan_identity import (
+    find_plan_slug_paths,
+    is_reversibly_archived,
+    iter_plan_file_rows,
+)
 from cortex.core.plan_metadata import read_frontmatter_field, read_plan_status_metadata
 from cortex.tools.plans.crud_models import (
     CreatePlanResult,
@@ -102,6 +107,10 @@ def create_plan_file(
     if not final_slug:
         return (None, "Could not generate valid filename from title or slug")
 
+    if Path(final_slug).name != final_slug or "\\" in final_slug:
+        return None, "Plan slug must be a single filename stem"
+    if is_reversibly_archived(plans_dir, final_slug):
+        return None, "An archived plan with this slug must be restored"
     plan_file = plans_dir / f"{final_slug}.md"
 
     try:
@@ -164,6 +173,9 @@ def _plan_entry(root: Path, slug: str, path: Path) -> PlanEntry:
         title=title,
         relative_path=path.relative_to(root).as_posix(),
         archived=path.relative_to(plans_dir).parts[:1] == ("archive",),
+        archive_category=reversible_archive_category(
+            path.relative_to(plans_dir).as_posix()
+        ),
     )
 
 
@@ -315,6 +327,9 @@ def get_plan_impl(root: Path, slug: str, response_format: str) -> GetPlanResult:
     if isinstance(loaded, GetPlanResult):
         return loaded
     path, raw = loaded
-    return build_plan_result_from_text(
+    result = build_plan_result_from_text(
         slug, raw, path.relative_to(root).as_posix(), response_format
     )
+    from cortex.tools.plans.reversible_archive_read import annotate_archive_result
+
+    return annotate_archive_result(root, path, result)

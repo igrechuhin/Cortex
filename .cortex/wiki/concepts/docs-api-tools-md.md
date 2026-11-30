@@ -2,7 +2,7 @@
 title: "MCP Tools API Reference"
 category: concepts
 source_count: 1
-last_updated: "2026-11-29"
+last_updated: "2026-11-30"
 ---
 
 ## MCP Tools API Reference
@@ -33,3 +33,4 @@ Reference for Cortex MCP tools, resources, and related APIs.
 - 2026-11-26: Source content changed (prior snapshot archived as sources/docs-api-tools-md-v17.md).
 - 2026-11-28: Source content changed (prior snapshot archived as sources/docs-api-tools-md-v18.md).
 - 2026-11-29: Source content changed (prior snapshot archived as sources/docs-api-tools-md-v19.md).
+- 2026-11-30: Source content changed (prior snapshot archived as sources/docs-api-tools-md-v20.md).

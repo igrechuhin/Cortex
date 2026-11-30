@@ -15,9 +15,9 @@ from cortex.core.canonical_project import (
 )
 from cortex.core.execution_env import ExecutionEnvironment, ExecutionResult
 from tests.tools.canonical_read_test_support import (
-    add_linked_worktree,
     build_canonical_main,
     init_git_repo,
+    simulate_linked_project,
 )
 
 
@@ -47,11 +47,13 @@ def test_main_worktree_resolves_local_is_canonical(tmp_path: Path) -> None:
 
 
 @pytest.mark.timeout(30)
-def test_linked_worktree_maps_to_canonical_main(tmp_path: Path) -> None:
+def test_linked_worktree_maps_to_canonical_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     main = tmp_path / "main"
     build_canonical_main(main)
     worktree = tmp_path / "wt"
-    add_linked_worktree(main, worktree)
+    simulate_linked_project(main, worktree, monkeypatch)
 
     identity = resolve_canonical_identity(worktree)
 
@@ -74,12 +76,12 @@ def test_non_git_root_fails_closed(tmp_path: Path) -> None:
 
 @pytest.mark.timeout(30)
 def test_subdirectory_of_worktree_is_not_a_listed_worktree(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     main = tmp_path / "main"
     build_canonical_main(main)
     worktree = tmp_path / "wt"
-    add_linked_worktree(main, worktree)
+    simulate_linked_project(main, worktree, monkeypatch)
 
     with pytest.raises(CanonicalProjectError) as excinfo:
         _ = resolve_canonical_identity(worktree / ".cortex")

@@ -45,7 +45,8 @@ def parse_roadmap_sections(content: str) -> dict[str, tuple[int, int]]:
         match = header_pattern.match(line)
         if not match:
             continue
-        header_text = match.group(2)
+        # AI: The roadmap reader preserves line endings for exact-byte transactions.
+        header_text = match.group(2).rstrip("\r")
         section_id = header_to_section.get(header_text)
 
         if current_section_name is not None:

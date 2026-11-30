@@ -14,10 +14,10 @@ from cortex.tools.files.section_helpers import (
     extract_content_sections as _real_extract_sections,
 )
 from tests.tools.canonical_read_test_support import (
-    add_linked_worktree,
     build_canonical_main,
     commit_all,
     digest_of,
+    simulate_linked_project,
     snapshot_tree,
 )
 
@@ -39,11 +39,13 @@ async def _manage_json(**kwargs: Unpack[_ManageArgs]) -> JsonDict:
 
 
 @pytest.fixture(name="worktree_setup")
-def worktree_setup_fixture(tmp_path: Path) -> dict[str, Path]:
+def worktree_setup_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Path]:
     main = tmp_path / "main"
     build_canonical_main(main)
     worktree = tmp_path / "wt"
-    add_linked_worktree(main, worktree)
+    simulate_linked_project(main, worktree, monkeypatch)
     # Canonical records the approved conclusion after the worktree diverged.
     _ = (main / ".cortex" / "memory-bank" / "activeContext.md").write_text(
         (

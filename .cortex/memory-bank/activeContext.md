@@ -3,6 +3,19 @@
 
 **This file records completed work only.** For current status and upcoming work see [roadmap.md](roadmap.md).
 
+## Completed Work (2026-11-30)
+
+- ✅ **Restart ordered Cortex Commit checks** - COMPLETE (2026-11-30) - Ordered shared verification now stops at the first blocker and both Cortex Commit entries restart from the first check after a repair. The authenticated worker and Git reference guard bind local commit creation to the exact final candidate. Full native quality passed with 9,104 tests and 92.20% coverage. A fresh MCP connection verified scoped rumdl and stale authorization routing.
+
+- ✅ **Restart scoped Cortex Fix checks** - COMPLETE (2026-11-30) - Both public Cortex Fix paths now run one ordered verification pass per scope, stop at the first blocker, and restart after a targeted repair changes the input. Markdown and docs profiles avoid build and suite starts. Coverage reporting uses completed measured evidence against the unchanged project threshold. Source-backed ordered-all passed 9,070 tests at 92.20% coverage, and 169 focused cases passed.
+
+- ✅ **Archive and restore Deferred plans** - COMPLETE (2026-11-30) - Added operator-approved Deferred archive and restore using the shared recovery journal. Preserves plan history, links and outstanding dependencies and restores current status. Native quality passed with 9,096 tests and 92.22% coverage.
+
+- ✅ **Archive and restore Reference plans** - COMPLETE (2026-11-30) - Completed the verified operator-authorized Reference archive and restore lifecycle. The native serial gate passed all 12 checks with 9,088 tests passed, four skipped, zero timeouts, and 91.99% coverage against the unchanged 90% threshold. The 34 approved legacy worktree fixtures were excluded, and the Git guard recorded zero attempts.
+
+- ✅ **Run Cortex commit tests without linked worktrees** - COMPLETE (2026-11-30) - <!-- memory_type: status -->
+Replaced linked Git fixtures with simulated discovery responses and a separate index in the disposable checkpoint repository. The 58 focused tests passed in the main checkout.
+
 ## Completed Work (2026-11-29)
 
 - ✅ **Require operator approval for persistent plan blocks** - COMPLETE (2026-11-29) - Protected manual holds with administrator policy, reconciled dependency status with the roadmap, and continued Do after run-local skips. Verified native and stdio MCP Do paths. Full quality gate passed with 9,130 tests, four skipped, and 92.14% coverage.

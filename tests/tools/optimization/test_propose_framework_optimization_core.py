@@ -1,8 +1,7 @@
-"""Integration tests for propose_framework_optimization_core (real git worktrees)."""
+"""Integration tests for propose_framework_optimization_core."""
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -24,20 +23,8 @@ from cortex.tools.optimization.propose_framework_optimization_models import (
 _VALID_MDC = "---\ndescription: Isolated worktree fix\n---\n\nBody.\n"
 
 
-def _init_git_repo(root: Path) -> None:
-    for args in (
-        ["git", "init", "-q"],
-        ["git", "config", "user.email", "test@example.com"],
-        ["git", "config", "user.name", "Test"],
-    ):
-        _ = subprocess.run(args, cwd=root, check=True, capture_output=True)
-    _ = (root / "README.md").write_text("seed\n", encoding="utf-8")
-    _ = subprocess.run(
-        ["git", "add", "README.md"], cwd=root, check=True, capture_output=True
-    )
-    _ = subprocess.run(
-        ["git", "commit", "-q", "-m", "seed"], cwd=root, check=True, capture_output=True
-    )
+# cspell:ignore usefixtures
+pytestmark = pytest.mark.usefixtures("plain_optimization_directory")
 
 
 def _worktree_cache_dir(root: Path) -> Path:
@@ -48,7 +35,6 @@ def _worktree_cache_dir(root: Path) -> Path:
 def test_self_test_success_returns_diff_and_leaves_live_tree_untouched(
     tmp_path: Path,
 ) -> None:
-    _init_git_repo(tmp_path)
     request = ProposeFrameworkOptimizationRequest(
         changes=[
             ProposedFileChange(
@@ -74,7 +60,6 @@ def test_self_test_success_returns_diff_and_leaves_live_tree_untouched(
 
 @pytest.mark.timeout(30)
 def test_self_test_failure_leaves_no_orphaned_worktree(tmp_path: Path) -> None:
-    _init_git_repo(tmp_path)
     request = ProposeFrameworkOptimizationRequest(
         changes=[
             ProposedFileChange(
@@ -99,7 +84,6 @@ def test_self_test_failure_leaves_no_orphaned_worktree(tmp_path: Path) -> None:
 
 @pytest.mark.timeout(30)
 def test_path_traversal_rejected_before_worktree_created(tmp_path: Path) -> None:
-    _init_git_repo(tmp_path)
     env = MagicMock(spec=ExecutionEnvironment)
     request = ProposeFrameworkOptimizationRequest(
         changes=[
@@ -122,7 +106,6 @@ def test_path_traversal_rejected_before_worktree_created(tmp_path: Path) -> None
 def test_forced_exception_mid_run_still_tears_down_worktree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _init_git_repo(tmp_path)
     request = ProposeFrameworkOptimizationRequest(
         changes=[
             ProposedFileChange(

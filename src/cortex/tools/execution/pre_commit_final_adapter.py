@@ -6,6 +6,7 @@ import asyncio
 import secrets
 import subprocess
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -29,6 +30,7 @@ from cortex.tools.execution.pre_commit_final_worker_proof import (
     final_worker_challenge,
     verify_worker_proof,
 )
+from cortex.tools.execution.pre_commit_ordered import OrderedGate, ordered_gate
 from cortex.tools.execution.pre_commit_ownership import (
     current_owner,
     envelope_owned,
@@ -56,7 +58,7 @@ class _TestChecks(BaseModel):
     success: bool
     tests_passed: int
     tests_failed: int
-    coverage: float
+    coverage: float | None
 
 
 class _WorkerResult(BaseModel):
@@ -80,8 +82,8 @@ class _Attempt(BaseModel):
 
 
 _AUTHORITY = FinalGateAuthority()
-_ATTEMPTS: dict[tuple[str, str, str], _Attempt] = {}
-_RECEIPTS: dict[tuple[str, str, str], tuple[int, float, str, str]] = {}
+_ATTEMPTS: dict[tuple[str, str, str, bool], _Attempt] = {}
+_RECEIPTS: dict[tuple[str, str, str, bool], tuple[int, float, str, str]] = {}
 _MAX_ATTEMPTS = 128
 _GATE_ERRORS = (
     OSError,
@@ -109,7 +111,9 @@ def _error(reason: str) -> ModelDict:
     return {"status": "error", "preflight_passed": False, "error": reason}
 
 
-def staged_final_preparation_complete(root: Path, run_id: str) -> bool:
+def staged_final_preparation_complete(
+    root: Path, run_id: str, *, standard: bool = False
+) -> bool:
     """Require local preparation without importing an early gate verdict."""
     if len(run_id) != 12 or any(c not in "0123456789abcdef" for c in run_id):
         return False
@@ -124,7 +128,10 @@ def staged_final_preparation_complete(root: Path, run_id: str) -> bool:
     # to the legacy pipeline and must not be adopted as staged-final proof.
     if phase is not None:
         return False
-    expected = {"preflight": "complete", "docs": "complete", "validate": "passed"}
+    expected = {"preflight": "complete", "docs": "complete"}
+    expected["candidate" if standard else "validate"] = (
+        "complete" if standard else "passed"
+    )
     return all(
         (row := state.phases.get(name)) is not None
         and row.status == status
@@ -133,8 +140,17 @@ def staged_final_preparation_complete(root: Path, run_id: str) -> bool:
     )
 
 
+def _verified_checks(result: _WorkerResult) -> bool:
+    required = _REQUIRED
+    if ordered_gate.get() is OrderedGate.COMMIT:
+        if result.full_suite_validated is not True:
+            raise ValueError("The ordered pass did not complete the full suite")
+        required |= {"static_parity", "build_parity", "docs", "markdown", "candidate"}
+    return not result.skipped_checks and required <= set(result.checks_performed)
+
+
 def parse_worker_verdict(
-    payload: dict[str, object], threshold: float
+    payload: dict[str, object], threshold: float, *, standard: bool = False
 ) -> FinalSwiftResult:
     """Translate an untrimmed authenticated full SwiftPM worker verdict."""
     result = _WorkerResult.model_validate(payload.get("result"))
@@ -146,9 +162,8 @@ def parse_worker_verdict(
         or md.get("files_with_errors") != 0
         or result.status != "success"
         or not result.success
-        or result.language != "swift"
-        or result.skipped_checks
-        or not _REQUIRED <= set(result.checks_performed)
+        or (result.language != "swift" and not standard)
+        or not _verified_checks(result)
     ):
         raise ValueError("Final Swift worker did not pass every required check")
     return FinalSwiftResult(
@@ -159,12 +174,13 @@ def parse_worker_verdict(
         tests_executed=tests.tests_passed + tests.tests_failed,
         tests_failed=tests.tests_failed,
         coverage=tests.coverage,
+        coverage_required=not standard,
         required_coverage=threshold,
     )
 
 
 def _attempt(
-    key: tuple[str, str, str],
+    key: tuple[str, str, str, bool],
     candidate: StagedCandidate,
     timeout: int,
     threshold: float,
@@ -191,24 +207,28 @@ def _attempt(
 
 async def _run_attempt(
     root: Path,
-    key: tuple[str, str, str],
+    key: tuple[str, str, str, bool],
     pending: _Attempt,
     invoke: Callable[[], Awaitable[ModelDict]],
+    *,
+    standard: bool,
 ) -> ModelDict:
     with final_worker_challenge(pending.challenge):
         job = quality_gate_job_path(root, pending.timeout, pending.coverage)
         result = await invoke()
-    if result.get("status") in {"running", "timeout"}:
+    if result.get("status") == "running":
         return result
-    return await _admit_result(root, key, pending, job, result)
+    return await _admit_result(root, key, pending, job, result, standard=standard)
 
 
 async def _admit_result(
     root: Path,
-    key: tuple[str, str, str],
+    key: tuple[str, str, str, bool],
     pending: _Attempt,
     job: Path,
     result: ModelDict,
+    *,
+    standard: bool,
 ) -> ModelDict:
     _ = _ATTEMPTS.pop(key, None)
     payload, status = await read_result_file(job)
@@ -218,24 +238,28 @@ async def _admit_result(
         or not envelope_owned(payload)
         or not verify_worker_proof(job, payload, pending.challenge)
         or result.get("cached_result") is True
-        or result.get("status") != "success"
-        or result.get("preflight_passed") is not True
     ):
         return _error("No authenticated terminal result for this final Swift worker")
-    return await _record_receipt(root, key, pending, payload, result)
+    if result.get("status") != "success" or result.get("preflight_passed") is not True:
+        result["candidate_tree"] = pending.candidate.tree
+        return result
+    return await _record_receipt(root, key, pending, payload, result, standard=standard)
 
 
 async def _record_receipt(
     root: Path,
-    key: tuple[str, str, str],
+    key: tuple[str, str, str, bool],
     pending: _Attempt,
     payload: dict[str, object],
     result: ModelDict,
+    *,
+    standard: bool,
 ) -> ModelDict:
-    verdict = parse_worker_verdict(payload, pending.coverage)
+    verdict = parse_worker_verdict(payload, pending.coverage, standard=standard)
     if not verdict.passed() or capture_staged_candidate(root) != pending.candidate:
         return _error("Final Swift tests failed or staged tree changed")
-    await run_staged_final_parity(root)
+    if ordered_gate.get() is None:
+        await run_staged_final_parity(root)
     receipt = _AUTHORITY.issue(
         key[2], pending.candidate, capture_staged_candidate(root), verdict
     )
@@ -245,7 +269,37 @@ async def _record_receipt(
         _ = _RECEIPTS.pop(next(iter(_RECEIPTS)))
     _RECEIPTS[key] = (pending.timeout, pending.coverage, *receipt)
     result["staged_final_authorized"] = True
+    result["candidate_tree"] = pending.candidate.tree
     return result
+
+
+@dataclass(frozen=True)
+class _Request:
+    intent: str
+    timeout: int
+    threshold: float
+    invoke: Callable[[], Awaitable[ModelDict]]
+    message: str | None
+    expected_tree: str | None
+
+    @property
+    def standard(self) -> bool:
+        return self.intent.endswith("ordered-final")
+
+
+def _prepared_run(root: Path, request: _Request) -> str:
+    if not request.standard and not staged_final_enabled(
+        root, load_quality_gate_config(root)
+    ):
+        raise ValueError("Staged final Swift mode is not enabled for this project")
+    if request.standard and not request.expected_tree:
+        raise ValueError("Commit requires the exact prepared candidate tree")
+    run_id = get_session_id(root, mint=False, pipeline="commit")
+    if not staged_final_preparation_complete(root, run_id, standard=request.standard):
+        raise ValueError(
+            "Checkpoint, documentation and staging must complete before verification"
+        )
+    return run_id
 
 
 async def staged_swift_gate(
@@ -258,61 +312,48 @@ async def staged_swift_gate(
     test_filter: str | None,
     invoke: Callable[[], Awaitable[ModelDict]],
     commit_message: str | None = None,
+    expected_tree: str | None = None,
 ) -> ModelDict:
-    """Recognize explicit native-only opt-in; retain no authority after restart."""
+    """Verify an exact native commit candidate and retain process-bound authority."""
     if ctx is None or test_filter is not None:
-        return _error("Final Swift gate requires an unfiltered native MCP session")
+        return _error("Final gate requires an unfiltered native MCP session")
+    request = _Request(
+        intent, timeout, threshold, invoke, commit_message, expected_tree
+    )
     try:
-        if not staged_final_enabled(root, load_quality_gate_config(root)):
-            return _error("Staged final Swift mode is not enabled for this project")
-        run_id = get_session_id(root, mint=False, pipeline="commit")
-        if not staged_final_preparation_complete(root, run_id):
-            return _error(
-                "Checkpoint, documentation and validation must complete before final Swift"
-            )
-        return await _with_owner(
-            root, ctx, run_id, intent, timeout, threshold, invoke, commit_message
-        )
+        run_id = _prepared_run(root, request)
+        async with _LOCK:
+            with request_owner(ctx):
+                return await _with_owner(root, run_id, request)
     except _GATE_ERRORS as exc:
         return _error(str(exc))
 
 
-async def _with_owner(
-    root: Path,
-    ctx: MCPContext,
-    run_id: str,
-    intent: str,
-    timeout: int,
-    threshold: float,
-    invoke: Callable[[], Awaitable[ModelDict]],
-    commit_message: str | None,
-) -> ModelDict:
-    async with _LOCK:
-        with request_owner(ctx):
-            key = (str(root.resolve()), current_owner(), run_id)
-            candidate = capture_staged_candidate(root)
-            receipt = _RECEIPTS.get(key)
-            if _receipt_valid(run_id, candidate, timeout, threshold, receipt):
-                if intent == "commit-staged-final":
-                    return await _write_verified_commit(
-                        root, key, candidate, commit_message
-                    )
-                return _authorized()
-            if intent in {"verify-staged-final", "commit-staged-final"}:
-                return _error(
-                    "The exact staged tree has no authenticated final Swift result"
-                )
-            _ = _RECEIPTS.pop(key, None)
-            return await _run_attempt(
-                root, key, _attempt(key, candidate, timeout, threshold), invoke
-            )
+async def _with_owner(root: Path, run_id: str, request: _Request) -> ModelDict:
+    key = (str(root.resolve()), current_owner(), run_id, request.standard)
+    candidate = capture_staged_candidate(root)
+    if request.expected_tree and candidate.tree != request.expected_tree:
+        return _error("The staged tree differs from the prepared candidate")
+    receipt = _RECEIPTS.get(key)
+    if _receipt_valid(run_id, candidate, request.timeout, request.threshold, receipt):
+        if request.intent.startswith("commit-"):
+            return await _write_verified_commit(root, key, candidate, request.message)
+        return _authorized(candidate)
+    if request.intent.startswith(("verify-", "commit-")):
+        return _error("The exact staged tree has no authenticated final result")
+    _ = _RECEIPTS.pop(key, None)
+    pending = _attempt(key, candidate, request.timeout, request.threshold)
+    return await _run_attempt(
+        root, key, pending, request.invoke, standard=request.standard
+    )
 
 
-def _authorized() -> ModelDict:
+def _authorized(candidate: StagedCandidate) -> ModelDict:
     return {
         "status": "success",
         "preflight_passed": True,
         "staged_final_authorized": True,
+        "candidate_tree": candidate.tree,
     }
 
 
@@ -332,7 +373,7 @@ def _receipt_valid(
 
 async def _write_verified_commit(
     root: Path,
-    key: tuple[str, str, str],
+    key: tuple[str, str, str, bool],
     candidate: StagedCandidate,
     message: str | None,
 ) -> ModelDict:

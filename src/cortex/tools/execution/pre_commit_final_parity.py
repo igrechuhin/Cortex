@@ -7,7 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
-_CHANGED_CHECKS = ("check_file_sizes.py", "check_function_lengths.py", "build.py")
+_CHANGED_CHECKS = ("check_file_sizes.py", "check_function_lengths.py")
 
 
 def _scripts(root: Path, name: str) -> tuple[Path, ...]:
@@ -40,13 +40,18 @@ def _run(
         raise ValueError(f"Staged parity failed ({args[-1]}): {detail}") from exc
 
 
-def _run_checks(root: Path) -> None:
+def _run_changed_checks(root: Path, names: tuple[str, ...]) -> None:
     changed = _run(root, ["git", "diff", "--name-only", "HEAD"]).decode()
-    changed += _run(root, ["git", "diff", "--name-only"]).decode()
     project_python = str(root / ".venv" / "bin" / "python")
-    for name in _CHANGED_CHECKS:
+    for name in names:
         for script in _scripts(root, name):
             _ = _run(root, [project_python, str(script)], files=changed)
+
+
+def run_static_parity(root: Path) -> None:
+    """Run changed and full structural checks and applicable public API checks."""
+    _run_changed_checks(root, _CHANGED_CHECKS)
+    project_python = str(root / ".venv" / "bin" / "python")
     for script in _scripts(root, "check_file_sizes.py"):
         _ = _run(root, [project_python, str(script)], full_scan=True)
     workflow = root / ".github" / "workflows" / "quality.yml"
@@ -59,6 +64,16 @@ def _run_checks(root: Path) -> None:
             root,
             ["python3", str(script), "Sources", "--threshold", threshold, "--quiet"],
         )
+
+
+def run_build_parity(root: Path) -> None:
+    """Run applicable CI build scripts after other required checks pass."""
+    _run_changed_checks(root, ("build.py",))
+
+
+def _run_checks(root: Path) -> None:
+    run_static_parity(root)
+    run_build_parity(root)
 
 
 async def run_staged_final_parity(root: Path) -> None:

@@ -13,7 +13,6 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from cortex.core.constants import MemoryBankFile
 from cortex.core.file_system import FileSystemManager
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.memory.wal import WalOperation
@@ -27,7 +26,12 @@ from cortex.tools.plans.completion_transaction_models import (
     CompletionFileRecord,
     CompletionOperationRecord,
     CompletionPhase,
+    CompletionRequest,
     PlanArchiveRequest,
+    ReversibleArchiveRequest,
+)
+from cortex.tools.plans.reversible_archive_paths import (
+    reversible_move_paths,
 )
 
 _MAX_COMPLETED_RECORDS = 32
@@ -52,89 +56,21 @@ def request_fingerprint(request: PlanArchiveRequest) -> str:
 
 def operation_id(request: PlanArchiveRequest) -> str:
     """Return stable per-plan operation key, independent of retry payload."""
+    if isinstance(request, ReversibleArchiveRequest):
+        return (
+            reversible_operation_prefix(request.plan_file_name)
+            + request_fingerprint(request)[:24]
+        )
     identity = request.plan_file_name
     if identity is None:
-        assert not isinstance(request, CancellationRequest)
+        assert isinstance(request, CompletionRequest)
         identity = request.plan_title.casefold()
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
 
 
-def _required_file_keys(request: PlanArchiveRequest) -> set[CompletionFileKey]:
-    if isinstance(request, CancellationRequest):
-        return {CompletionFileKey.PLAN, CompletionFileKey.ROADMAP}
-    keys = {CompletionFileKey.ROADMAP, CompletionFileKey.ACTIVE_CONTEXT}
-    if request.plan_file_name is not None:
-        keys.add(CompletionFileKey.PLAN)
-    if request.progress_entry is not None:
-        keys.add(CompletionFileKey.PROGRESS)
-    return keys
-
-
-def _canonical_relative_path(
-    project_root: Path, record: CompletionOperationRecord, key: CompletionFileKey
-) -> str:
-    if key == CompletionFileKey.PLAN:
-        name = record.request.plan_file_name
-        if name is None:
-            raise ValueError("Completion plan record has no plan filename")
-        target = get_cortex_path(project_root, CortexResourceType.PLANS) / name
-    else:
-        memory = get_cortex_path(project_root, CortexResourceType.MEMORY_BANK)
-        filename = {
-            CompletionFileKey.ROADMAP: MemoryBankFile.ROADMAP,
-            CompletionFileKey.ACTIVE_CONTEXT: MemoryBankFile.ACTIVE_CONTEXT,
-            CompletionFileKey.PROGRESS: MemoryBankFile.PROGRESS,
-        }[key]
-        target = memory / filename
-    return target.relative_to(project_root).as_posix()
-
-
-def _validate_record_file(
-    project_root: Path,
-    operations_root: Path,
-    record: CompletionOperationRecord,
-    expected_op_id: str,
-    item: CompletionFileRecord,
-) -> None:
-    if item.relative_path != _canonical_relative_path(project_root, record, item.key):
-        raise ValueError("Completion operation record targets a noncanonical file")
-    prefix = f"{expected_op_id}.{item.key.value}"
-    if item.before_payload != f"{prefix}.before.txt":
-        raise ValueError("Completion operation record has an invalid payload name")
-    if item.after_payload != f"{prefix}.after.txt":
-        raise ValueError("Completion operation record has an invalid payload name")
-    before = read_payload(operations_root, item.before_payload)
-    after = read_payload(operations_root, item.after_payload)
-    if hash_text(before) != item.before_hash or hash_text(after) != item.after_hash:
-        raise ValueError("Completion operation payload hash does not match its record")
-
-
-def validate_record_consistency(
-    project_root: Path,
-    operations_root: Path,
-    path: Path,
-    record: CompletionOperationRecord,
-    expected_op_id: str,
-) -> None:
-    """Reject a truncated or tampered record before replay or rollback."""
-    if path != record_path(path.parent, expected_op_id):
-        raise ValueError("Completion operation record path does not match request")
-    if (
-        record.operation_id != expected_op_id
-        or operation_id(record.request) != expected_op_id
-    ):
-        raise ValueError(
-            "Completion operation record identifier does not match request"
-        )
-    if record.request_fingerprint != request_fingerprint(record.request):
-        raise ValueError("Completion operation record fingerprint is invalid")
-    expected_keys = _required_file_keys(record.request)
-    if {item.key for item in record.files} != expected_keys:
-        raise ValueError("Completion operation record has an invalid file-key set")
-    for item in record.files:
-        _validate_record_file(
-            project_root, operations_root, record, expected_op_id, item
-        )
+def reversible_operation_prefix(plan_name: str) -> str:
+    """Identify unfinished reversible moves for this plan even if a record is malformed."""
+    return hashlib.sha256(plan_name.casefold().encode()).hexdigest()[:16] + "-"
 
 
 def completion_operations_root(project_root: Path) -> Path:
@@ -262,7 +198,7 @@ def resolve_record_file(project_root: Path, item: CompletionFileRecord) -> Path:
     target = project_root / relative
     anchor_type = (
         CortexResourceType.PLANS
-        if item.key == CompletionFileKey.PLAN
+        if item.key in {CompletionFileKey.PLAN, CompletionFileKey.ARCHIVE_HISTORY}
         else CortexResourceType.MEMORY_BANK
     )
     validate_contained_path(target, get_cortex_path(project_root, anchor_type))
@@ -281,17 +217,40 @@ def resolve_archive_paths(
         raise ValueError("Completion archive record contains an absolute path")
     source = project_root / source_rel
     destination = project_root / destination_rel
+    if isinstance(record.request, ReversibleArchiveRequest):
+        return _validate_reversible_move(
+            project_root, record.request, (source, destination)
+        )
+    return _validate_completion_move(project_root, record.request, source, destination)
+
+
+def _validate_reversible_move(
+    root: Path, request: ReversibleArchiveRequest, actual: tuple[Path, Path]
+) -> tuple[Path, Path]:
+    expected = reversible_move_paths(
+        root, request.plan_file_name, request.category, request.action
+    )
+    if actual != expected:
+        raise ValueError("Reversible archive record paths do not match its plan")
+    for path in expected:
+        validate_contained_path(path, root)
+    return expected
+
+
+def _validate_completion_move(
+    project_root: Path, request: PlanArchiveRequest, source: Path, destination: Path
+) -> tuple[Path, Path]:
     plans = get_cortex_path(project_root, CortexResourceType.PLANS)
     archive = get_cortex_path(project_root, CortexResourceType.PLANS_ARCHIVE)
     validate_contained_path(source, plans)
     validate_contained_path(destination, archive)
-    if isinstance(record.request, CancellationRequest):
+    if isinstance(request, CancellationRequest):
         validate_contained_path(source, project_root)
         validate_contained_path(destination, project_root)
-    name = record.request.plan_file_name
+    name = request.plan_file_name
     if name is None:
         raise ValueError("Completion archive record has no plan filename")
-    subdir = transaction_archive_subdir(record.request, name)
+    subdir = transaction_archive_subdir(request, name)
     if (
         source != plans / name
         or subdir is None

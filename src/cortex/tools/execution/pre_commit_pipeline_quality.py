@@ -252,8 +252,15 @@ def check_function_lengths(project_root: Path) -> list[FunctionLengthViolation]:
 
 def execute_quality(adapter: FrameworkAdapter, language: str) -> QualityCheckResult:
     """Execute quality check: linting; file/function sizes via language router."""
-    lint_result = adapter.lint_code()
-    project_root = adapter.project_root
+    return execute_structural_quality(
+        adapter.project_root, language, adapter.lint_code()
+    )
+
+
+def execute_structural_quality(
+    project_root: Path, language: str, lint_result: CheckResult
+) -> QualityCheckResult:
+    """Run the structural and source audits with the supplied lint evidence."""
     delta_files = collect_git_delta_files(project_root)
     # delta_files is None  → git unavailable; fall back to full scan.
     # delta_files is []    → clean working tree (nothing staged/changed/untracked);

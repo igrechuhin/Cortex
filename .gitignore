@@ -101,6 +101,7 @@ eval_results.json
 .cortex-backup-*/
 /.cortex/wal/write_log.jsonl
 /.cortex/wal/tool_invocations.jsonl
+/.cortex/wal/.wal_*
 
 # Cortex agent sync outputs (generated at MCP startup — do not commit)
 .claude/
@@ -113,4 +114,3 @@ eval_results.json
 
 # CodeGraph local index (generated; do not commit)
 .codegraph/
-/.cortex/wal/.wal_0nx1v_12

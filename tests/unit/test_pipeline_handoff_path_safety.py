@@ -51,21 +51,25 @@ async def test_unknown_phase_rejected_when_alphanumeric(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("pipeline", "phase"), [("implement", "finalize"), ("commit", "candidate")]
+)
 async def test_allowed_pipeline_and_phase_still_work(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipeline: str, phase: str
 ) -> None:
     _resolve_root(monkeypatch, tmp_path)
-    init = json.loads(await pipeline_handoff(operation="init", pipeline="implement"))
+    init = json.loads(await pipeline_handoff(operation="init", pipeline=pipeline))
     assert init["status"] == "ok"
     wr = json.loads(
         await pipeline_handoff(
             operation="write_result",
-            pipeline="implement",
-            phase="finalize",
+            pipeline=pipeline,
+            phase=phase,
             data='{"status":"complete"}',
         )
     )
     assert wr["status"] == "ok"
+    assert wr["phase"] == phase
 
 
 @pytest.mark.asyncio

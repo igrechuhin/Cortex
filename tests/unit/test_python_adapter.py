@@ -235,8 +235,11 @@ class TestPythonAdapter:
             assert "-m" in cmd_default and "not slow" in cmd_default
             assert "-m" not in cmd_include_slow or "not slow" not in cmd_include_slow
 
-    def test_build_test_command_uses_parallel_when_xdist_available(self) -> None:
+    def test_build_test_command_uses_parallel_when_xdist_available(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """_build_test_command adds -n auto when pytest-xdist is available (default)."""
+        monkeypatch.delenv("CORTEX_PYTEST_PARALLEL", raising=False)
         with tempfile.TemporaryDirectory() as tmpdir:
             venv_bin = get_venv_bin_path(Path(tmpdir))
             venv_bin.mkdir(parents=True)
@@ -251,6 +254,20 @@ class TestPythonAdapter:
                     0.90, None, include_slow_tests=False
                 )
             assert "-n" in cmd and "auto" in cmd
+
+    def test_build_test_command_respects_serial_override(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CORTEX_PYTEST_PARALLEL", "0")
+        adapter = PythonAdapter(str(tmp_path))
+        with (
+            patch.object(adapter, "_get_command", return_value="python3"),
+            patch.object(adapter, "_has_pytest_xdist", return_value=True),
+            patch.object(adapter, "_execute_test_command") as execute,
+        ):
+            _ = adapter.run_tests()
+
+        assert "-n" not in execute.call_args.args[0]
 
     @patch(
         "cortex.services.framework_adapters.python_adapter.PythonAdapter._has_pytest_xdist",
@@ -270,8 +287,7 @@ class TestPythonAdapter:
     ) -> None:
         """When progress_callback is set, use streaming and report (completed, total)."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            project_root = Path(tmpdir)
-            venv_bin = get_venv_bin_path(project_root)
+            venv_bin = get_venv_bin_path(Path(tmpdir))
             venv_bin.mkdir(parents=True)
             (venv_bin / "pytest").touch()
             mock_collect.return_value = 100
@@ -285,21 +301,17 @@ class TestPythonAdapter:
                 output="OK",
                 errors=[],
             )
-            adapter = PythonAdapter(str(project_root))
-
-            def progress_callback(completed: int, total: int) -> None:
-                pass  # Callback used to enable streaming path; args verified below
+            adapter = PythonAdapter(tmpdir)
+            progress_callback = MagicMock()
 
             result = adapter.run_tests(progress_callback=progress_callback)
 
             mock_collect.assert_called_once()
             mock_streaming.assert_called_once()
             # _execute_test_command_streaming(cmd, timeout, coverage_threshold, total, progress_callback)
-            pos = mock_streaming.call_args[0]
-            total_arg = pos[3]
-            cb_arg = pos[4]
-            assert total_arg == 100
-            assert cb_arg is progress_callback
+            pos = mock_streaming.call_args.args
+            assert pos[3] == 100
+            assert pos[4] is progress_callback
             assert result["success"] is True
             assert result["tests_run"] == 100
 

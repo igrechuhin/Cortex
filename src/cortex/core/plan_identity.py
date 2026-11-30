@@ -6,6 +6,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from cortex.core.plan_archive_category import ReversibleArchiveCategory
 from cortex.core.pydantic_extra import EXTRA_FORBID
 
 _ARCHIVE_DIR_NAME = "archive"
@@ -117,3 +118,19 @@ def find_plan_slug_paths(
         for row in iter_plan_file_rows(plans_dir, include_archive=include_archive)
         if row.slug == slug
     ]
+
+
+def is_reversibly_archived(plans_dir: Path, slug: str) -> bool:
+    """Reject creation and registration until a protected identity is restored."""
+    wanted = slug.casefold()
+    archive = plans_dir / _ARCHIVE_DIR_NAME
+    for category in ReversibleArchiveCategory:
+        directory = archive / category.value
+        if _has_symlink_ancestry(directory, plans_dir):
+            continue
+        if any(
+            row.slug.casefold() == wanted
+            for row in iter_plan_file_rows(directory, include_archive=True)
+        ):
+            return True
+    return False

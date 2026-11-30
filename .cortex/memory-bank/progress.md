@@ -1,6 +1,17 @@
 <!-- memory_type: milestone -->
 # Progress Log
 
+## 2026-11-30
+
+- **Restart ordered Cortex Commit checks** - COMPLETE. Both public Commit paths prepare the exact candidate, run cheapest checks first, restart after effective repair, and validate the final tree before a local commit. The shared Markdown gate avoids building and testing. Native quality passed with 9,104 tests, four skipped and 92.20% coverage. Production commit and push were not exercised.
+- **Restart scoped Cortex Fix checks** - COMPLETE. Public native and executable Fix use ordered, bounded repair and restart. Real docs scope ran rumdl and docs without source checks or tests. Native full scope ran 12 stages, passed 9,070 tests with four skipped, and measured 92.20% against 90%. No Git writes or publication occurred.
+- **Archive and restore Deferred plans** - COMPLETE. Verified public archive, restore, listing and Do selection with approval-bound rollback checks, 219 focused tests and a native full gate.
+- <!-- memory_type: status -->
+- **Archive and restore Reference plans** - COMPLETE. The exact-fixture-exclusion serial verification passed 9,088 tests with four skipped and 91.99% coverage. The default Python adapter command and explicit serial override passed with the environment setting unset and inherited as zero.
+- <!-- memory_type: status -->
+Replaced linked Git fixtures in the canonical-read and checkpoint tests with simulated discovery responses and a separate index. All 58 focused tests passed in the main checkout.
+**Archive and restore Reference plans** - PARTIAL. Enabled Reference through the shared reversible lifecycle. Nine focused regressions, native stdio and docs passed. The guarded broad run passed 9,059 tests, skipped four and hit 12 existing per-test timeouts. The same 12 passed separately at their original limits. Broad verification remains open.
+
 ## 2026-11-29
 
 - **Require operator approval for persistent plan blocks** - COMPLETE. Protected manual holds with administrator policy, reconciled dependency status with the roadmap, and continued Do after run-local skips. Verified native and stdio MCP Do paths. Full quality gate passed with 9,130 tests, four skipped, and 92.14% coverage.

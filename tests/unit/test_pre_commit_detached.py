@@ -6,22 +6,29 @@ Focus on:
 - Phase-based job start (phase="A"/"B"/"full" resolved to canonical checks list).
 """
 
+# cspell:words addopts
+
 from __future__ import annotations
 
 import json
 import os
+import subprocess
 import time
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
 from cortex.core.execution_env import LocalExecutionEnvironment
+from cortex.tools.execution import pre_commit_process
 from cortex.tools.execution.pre_commit_detached import (
     compute_args_hash,
     find_existing_result,
     run_checks_detached,
     start_pre_commit_job_impl,
 )
+from cortex.tools.execution.pre_commit_ordered import OrderedGate, ordered_gate_scope
 from cortex.tools.execution.pre_commit_ownership import current_owner, owned_request_id
 from cortex.tools.execution.pre_commit_phase_dispatch import (
     PHASE_A_CHECKS,
@@ -29,6 +36,48 @@ from cortex.tools.execution.pre_commit_phase_dispatch import (
     PreCommitPhase,
     phase_to_checks,
 )
+
+
+@pytest.mark.parametrize(
+    ("mode", "keeps_options"),
+    [
+        (None, True),
+        (OrderedGate.MARKDOWN, True),
+        (OrderedGate.DOCS, True),
+        (OrderedGate.COMMIT, False),
+        (OrderedGate.FULL, False),
+        (OrderedGate.ALL, False),
+    ],
+)
+def test_detached_ordered_suite_uses_project_pytest_options(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: OrderedGate | None,
+    keeps_options: bool,
+) -> None:
+    options = "--deselect=tests/test_sample.py::test_required"
+    monkeypatch.setenv("PYTEST_ADDOPTS", options)
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "2")
+    workers: list[subprocess.Popen[bytes]] = []
+    monkeypatch.setattr(pre_commit_process, "_WORKERS", workers)
+    monkeypatch.setattr(
+        pre_commit_process, "workspace_lease", MagicMock(return_value=nullcontext())
+    )
+    monkeypatch.setattr(
+        pre_commit_process, "inherited_lease", MagicMock(return_value=((), {}))
+    )
+    monkeypatch.setattr(pre_commit_process, "_watch_detached_worker", MagicMock())
+    spawn = MagicMock(return_value=MagicMock(pid=1234))
+    monkeypatch.setattr(pre_commit_process.subprocess, "Popen", spawn)
+    scope = nullcontext() if mode is None else ordered_gate_scope(mode)
+    with scope:
+        _ = pre_commit_process.spawn_detached_process(
+            ["stub"], tmp_path / "worker.log", tmp_path, LocalExecutionEnvironment()
+        )
+    worker_env = spawn.call_args.kwargs["env"]
+    assert worker_env.get("PYTEST_ADDOPTS") == (options if keeps_options else None)
+    assert worker_env["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "2"
+    assert os.environ["PYTEST_ADDOPTS"] == options
 
 
 def _write_result_file(

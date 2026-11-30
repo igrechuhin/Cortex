@@ -28,6 +28,10 @@ from cortex.core.canonical_project import (
 )
 from cortex.core.models import PlanReadSource
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_archive_category import (
+    ReversibleArchiveCategory,
+    reversible_archive_category,
+)
 from cortex.core.plan_identity import (
     PlanIdentityIndex,
     build_plan_identity_index,
@@ -120,6 +124,11 @@ def _local_state_for_slug(
     return (CanonicalLocalState.DIVERGED, local_digest)
 
 
+def _archive_category(root: Path, path: Path) -> ReversibleArchiveCategory | None:
+    plans = get_cortex_path(root, CortexResourceType.PLANS)
+    return reversible_archive_category(path.relative_to(plans).as_posix())
+
+
 def canonical_get_plan(local_root: Path, slug: str, response_format: str) -> str:
     """Read one plan from the canonical main worktree with provenance."""
     try:
@@ -142,6 +151,7 @@ def canonical_get_plan(local_root: Path, slug: str, response_format: str) -> str
     # must all describe the same instant, so re-verify after assembly.
     if not capture.unchanged() or not revalidate_revision(identity):
         return _mutation_error(slug)
+    result.archive_category = _archive_category(identity.canonical_root, capture.path)
     result.provenance = CanonicalReadProvenance(
         source=PlanReadSource.CANONICAL,
         root=identity.canonical_root,
@@ -173,6 +183,9 @@ def _entry_from_capture(
         title=title,
         relative_path=path.relative_to(canonical_root).as_posix(),
         archived=path.relative_to(plans_dir).parts[:1] == ("archive",),
+        archive_category=reversible_archive_category(
+            path.relative_to(plans_dir).as_posix()
+        ),
     )
     return (entry, capture)
 

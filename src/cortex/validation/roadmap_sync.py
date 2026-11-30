@@ -6,12 +6,14 @@ references remain valid.
 """
 
 import logging
+import os
 import re
 from enum import Enum
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from cortex.core.input_validation import InputValidator
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.core.plan_identity import is_plan_document
 from cortex.core.pydantic_extra import EXTRA_FORBID
@@ -211,16 +213,15 @@ def parse_roadmap_references(roadmap_content: str) -> list[RoadmapReference]:
             line_ref = match.group(3)
             line_number = int(line_ref) if line_ref else None
 
-            # Normalize paths: drop a leading `./` or `/`, never leading dots.
-            # AI: `lstrip("./")` strips a character SET, so it ate the dot of every
-            # dotfile path -- `.github/scripts/select-xcode.py` became
-            # `github/scripts/select-xcode.py`, which resolves nowhere and was
-            # reported invalid even though the file exists and the roadmap was right.
-            normalized_path = re.sub(r"^(?:\.{1,2}/|/)+", "", file_path)
+            # Markdown links resolve from roadmap.md. Bare and code-formatted
+            # references retain the existing project-root aliases.
+            link_prefix = line[: match.start(1)].rstrip()
+            if not (file_path.startswith("../") and link_prefix.endswith("](")):
+                file_path = re.sub(r"^(?:\.{1,2}/|/)+", "", file_path)
 
             references.append(
                 RoadmapReference(
-                    file_path=normalized_path,
+                    file_path=file_path,
                     line=line_number,
                     context=line.strip()[:100],
                     phase=current_phase,
@@ -285,6 +286,9 @@ def _resolve_reference_path(project_root: Path, ref: RoadmapReference) -> Path:
     all map to project_root/.cortex/plans/...
     Other cortex/ paths (normalized from .cortex/) map to project_root/.cortex/...
     """
+    if ref.file_path.startswith("../"):
+        memory_bank = get_cortex_path(project_root, CortexResourceType.MEMORY_BANK)
+        return Path(os.path.normpath(memory_bank / ref.file_path))
     plans_root = get_cortex_path(project_root, CortexResourceType.PLANS)
     if ref.file_path.startswith("plans/"):
         suffix = _plans_suffix(ref.file_path, "plans/")
@@ -352,10 +356,38 @@ def _plan_exists_in_archive(project_root: Path, ref: RoadmapReference) -> bool:
     return False
 
 
-def _validate_line_reference(ref: RoadmapReference, resolved_path: Path) -> str | None:
-    """Validate line reference exists in file. Returns warning message or None."""
+def _reference_target_exists(project_root: Path, target: Path) -> bool:
+    """Check a local reference or a Markdown file in a direct sibling directory."""
+    if target.is_relative_to(project_root):
+        return target.exists()
+    workspace_parent = project_root.parent
+    if not target.is_relative_to(workspace_parent) or target.suffix != ".md":
+        return False
+    parts = target.relative_to(workspace_parent).parts
+    if len(parts) < 2:
+        return False
+    sibling_root = workspace_parent / parts[0]
+    try:
+        # Keep this an existence check and require the target to stay in its
+        # named sibling even when a path component is a symlink.
+        if sibling_root.is_symlink():
+            return False
+        _ = InputValidator.validate_path(target, sibling_root)
+        return target.is_file()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _validate_line_reference(
+    ref: RoadmapReference, resolved_path: Path, project_root: Path
+) -> str | None:
+    """Validate line references without reading outside the project."""
     if ref.line is None:
         return None
+    try:
+        _ = InputValidator.validate_path(resolved_path, project_root)
+    except (RuntimeError, ValueError):
+        return f"Cannot verify line reference outside the project: {ref.file_path}"
     try:
         content = resolved_path.read_text(encoding="utf-8")
         total_lines = len(content.splitlines())
@@ -392,7 +424,7 @@ def _validate_roadmap_references(
             continue
 
         resolved_path = _resolve_reference_path(project_root, ref)
-        if not resolved_path.exists():
+        if not _reference_target_exists(project_root, resolved_path):
             if _plan_exists_in_archive(project_root, ref):
                 continue
             invalid_refs.append(ref)
@@ -401,7 +433,7 @@ def _validate_roadmap_references(
             )
             continue
 
-        line_warning = _validate_line_reference(ref, resolved_path)
+        line_warning = _validate_line_reference(ref, resolved_path, project_root)
         if line_warning:
             warnings.append(line_warning)
 
@@ -555,6 +587,7 @@ def validate_roadmap_sync(
     Returns:
         Validation result with missing entries and invalid references
     """
+    project_root = project_root.resolve()
     todos = scan_codebase_todos(project_root)
     references = parse_roadmap_references(roadmap_content)
     references = _filter_references_from_ghost_phases(references, roadmap_content)

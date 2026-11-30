@@ -37,7 +37,8 @@ class FinalSwiftResult(BaseModel):
     reused_tests: bool
     tests_executed: int = Field(ge=0)
     tests_failed: int = Field(ge=0)
-    coverage: float = Field(ge=0, le=1, allow_inf_nan=False)
+    coverage: float | None = Field(ge=0, le=1, allow_inf_nan=False)
+    coverage_required: bool = True
     required_coverage: float = Field(ge=0, le=1, allow_inf_nan=False)
 
     def passed(self) -> bool:
@@ -48,7 +49,13 @@ class FinalSwiftResult(BaseModel):
             and not self.reused_tests
             and self.tests_executed > 0
             and self.tests_failed == 0
-            and self.coverage >= self.required_coverage
+            and (
+                not self.coverage_required
+                or (
+                    self.coverage is not None
+                    and self.coverage >= self.required_coverage
+                )
+            )
         )
 
 

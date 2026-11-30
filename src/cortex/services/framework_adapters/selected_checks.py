@@ -38,19 +38,30 @@ def _check_command(
     )
 
 
-def _python_checks(root: Path) -> tuple[CheckResult, CheckResult]:
-    """Keep lint, formatting, and import-order validation without autofix."""
+def check_python_lint(root: Path) -> CheckResult:
+    """Validate the lint rules without rewriting the candidate."""
+    ruff = get_venv_bin_path(root) / "ruff"
+    return _check_command(
+        root,
+        [str(ruff), "check", "--no-fix", "--no-fix-only", "src/", "tests/"],
+        "lint",
+    )
+
+
+def check_python_format(root: Path, *, stop_on_error: bool = False) -> CheckResult:
+    """Validate Black and import ordering without rewriting the candidate."""
     bin_path = get_venv_bin_path(root)
-    ruff = [str(bin_path / "ruff"), "check", "--no-fix", "--no-fix-only"]
-    lint = _check_command(root, [*ruff, "src/", "tests/"], "lint")
     formatting = _check_command(
         root, [str(bin_path / "black"), "--check", "src/", "tests/"], "format"
     )
+    if not formatting.success and stop_on_error:
+        return formatting
+    ruff = [str(bin_path / "ruff"), "check", "--no-fix", "--no-fix-only"]
     imports = _check_command(root, [*ruff, "--select", "I", "src/", "tests/"], "format")
     formatting.success = formatting.success and imports.success
     formatting.output += "\n" + imports.output
     formatting.errors.extend(imports.errors)
-    return lint, formatting
+    return formatting
 
 
 def selected_source_checks(
@@ -60,7 +71,7 @@ def selected_source_checks(
     """Return read-only lint and format checks; never call mutating adapter methods."""
     root = adapter.project_root
     if isinstance(adapter, PythonAdapter):
-        return _python_checks(root)
+        return check_python_lint(root), check_python_format(root)
     if isinstance(adapter, SwiftAdapter):
         if not adapter.has_package_swift():
             raise ValueError("Selected source checks require Swift Package Manager")

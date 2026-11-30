@@ -4,6 +4,8 @@ Spawns the worker module as a detached process and polls the result JSON file.
 State machine and job orchestration live in ``pre_commit_detached``.
 """
 
+# cspell:words addopts
+
 from __future__ import annotations
 
 import asyncio
@@ -146,7 +148,12 @@ def build_fix_worker_cmd(
 
 def _build_worker_env(project_root: Path) -> dict[str, str]:
     """Build env for detached workers with project source precedence."""
+    from cortex.tools.execution.pre_commit_ordered import OrderedGate, ordered_gate
+
     env = os.environ.copy()
+    if ordered_gate.get() in (OrderedGate.COMMIT, OrderedGate.FULL, OrderedGate.ALL):
+        # AI: Ambient pytest options can narrow collection without a Cortex test filter.
+        _ = env.pop("PYTEST_ADDOPTS", None)
     src_root = project_root / "src"
     if src_root.is_dir():
         env["PYTHONPATH"] = (
@@ -328,8 +335,11 @@ async def poll_for_result(
 
 
 def _append_quality_gate_args(cmd: list[str]) -> None:
+    from cortex.tools.execution.pre_commit_ordered import ordered_gate
     from cortex.tools.execution.pre_commit_test_reuse import gate_intent_json
 
     cmd.append("--quality-gate")
+    if (mode := ordered_gate.get()) is not None:
+        cmd.extend(("--ordered-gate", mode))
     if (intent := gate_intent_json()) is not None:
         cmd.extend(("--gate-test-intent", intent))

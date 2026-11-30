@@ -5,6 +5,7 @@ Pydantic models for plan CRUD tool (create_plan, list_plans, get_plan).
 from pydantic import BaseModel, ConfigDict, Field
 
 from cortex.core.canonical_project import CanonicalReadProvenance
+from cortex.core.plan_archive_category import ReversibleArchiveCategory
 from cortex.core.pydantic_extra import EXTRA_FORBID
 from cortex.wiki.glossary_models import TerminologyFinding
 
@@ -53,6 +54,7 @@ class PlanEntry(BaseModel):
     )
     relative_path: str = Field(description="Project-relative plan document path")
     archived: bool = Field(description="Whether the plan is under the archive")
+    archive_category: ReversibleArchiveCategory | None = None
 
 
 class ListPlansResult(BaseModel):
@@ -91,6 +93,8 @@ class GetPlanResult(BaseModel):
     relative_path: str | None = Field(
         None, description="Project-relative resolved plan document path"
     )
+    archive_category: ReversibleArchiveCategory | None = None
+    archive_reason: str | None = None
     message: str = Field(description="Success or error message")
     error: str | None = Field(None, description="Error message if status is error")
     change_count: int = Field(

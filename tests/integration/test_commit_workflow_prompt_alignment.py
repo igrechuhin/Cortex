@@ -4,13 +4,9 @@ Integration tests for commit workflow prompt-model alignment.
 Verifies that the commit pipeline (orchestrator) contains
 required quality gates, tooling references, and workflow guidance.
 
-The commit pipeline runs entirely inline in the orchestrator:
-- .cortex/synapse/prompts/commit.md (all phases inline, no subagents)
-
-Tests search the orchestrator prompt for semantic requirements.
+Tests check the native prompt contract and the implementation prompt guidance.
 """
 
-import json
 from pathlib import Path
 
 import pytest
@@ -52,232 +48,54 @@ def _read_implement_pipeline_content() -> str:
 
 
 class TestCommitPipelineAlignment:
-    """Assert commit pipeline contains required workflow guidance."""
+    """Assert both public prompts rely on the same exact staged tree proof."""
 
     @pytest.fixture
     def pipeline_content(self) -> str:
-        """Read all commit pipeline content."""
-        content = _read_commit_pipeline_content()
-        if not content.strip():
-            pytest.skip(
-                "Commit pipeline files not found (ref: cleanup-skipped-legacy-tests)"
-            )
-        return content
+        return _read_commit_pipeline_content()
 
-    @pytest.fixture
-    def commit_prompt_content(self) -> str:
-        """Read commit prompt content only."""
-        path = _commit_prompt_path()
-        if not path.exists():
-            pytest.skip(
-                f"Commit prompt not found at {path} (ref: cleanup-skipped-legacy-tests)"
-            )
-        return path.read_text()
+    def test_native_preparation_precedes_proof(self, pipeline_content: str) -> None:
+        names = ("Preparation", "Stage Candidate", "Ordered Pass", "Commit", "Cleanup")
+        offsets = [pipeline_content.index(f"## {name}\n") for name in names]
+        assert offsets == sorted(offsets)
+        assert 'session(operation="checkpoint")' in pipeline_content
+        assert "snapshot_ref" in pipeline_content
+        assert "git add -A" in pipeline_content
+        assert ".cortex/temporal.db" in pipeline_content
+        assert "credentials" in pipeline_content
+        assert "submodule" in pipeline_content
 
-    # -- Structure --
-
-    def test_pipeline_has_phase_structure(self, pipeline_content: str) -> None:
-        """Pipeline defines Phase A, B, C structure."""
-        lower = pipeline_content.lower()
-        assert "phase a" in lower
-        assert "phase b" in lower
-        assert "phase c" in lower
-
-    def test_pipeline_defines_execution_order(self, pipeline_content: str) -> None:
-        """Pipeline defines sequential execution."""
-        lower = pipeline_content.lower()
-        assert any(
-            kw in lower for kw in ("sequential", "strictly", "in order", "each phase")
-        )
-
-    def test_orchestrator_runs_all_phases_inline(
-        self, commit_prompt_content: str
-    ) -> None:
-        """Orchestrator runs all phases inline (no subagent delegation)."""
-        lower = commit_prompt_content.lower()
-        assert (
-            "run inline" in lower
-            or "run these steps inline" in lower
-            or "no subagent" in lower
-        )
-
-    def test_orchestrator_uses_zero_arg_quality_tools(
-        self, commit_prompt_content: str
-    ) -> None:
-        """Orchestrator uses zero-arg tools, not execute_pre_commit_checks."""
-        assert "run_quality_gate" in commit_prompt_content
-        assert "execute_pre_commit_checks" not in commit_prompt_content
-
-    def test_phase_a_uses_zero_arg_quality_gate(self, pipeline_content: str) -> None:
-        """Phase A uses run_quality_gate() zero-arg tool."""
-        assert "run_quality_gate" in pipeline_content
-
-    def test_pipeline_uses_autofix(self, pipeline_content: str) -> None:
-        """Pipeline uses autofix() zero-arg tool."""
-        assert "autofix" in pipeline_content
-
-    # -- Quality checks --
-
-    def test_pipeline_covers_all_quality_checks(self, pipeline_content: str) -> None:
-        """Pipeline references all required check types."""
-        lower = pipeline_content.lower()
-        for check in ("format", "type", "quality", "test", "markdown"):
-            assert check in lower, f"Missing check: {check}"
-
-    def test_pipeline_defines_final_gate(self, pipeline_content: str) -> None:
-        """Pipeline has a final validation gate before commit."""
-        lower = pipeline_content.lower()
-        assert "final" in lower and ("gate" in lower or "validation" in lower)
-
-    def test_final_gate_payloads_inherit_project_timeout(
-        self, commit_prompt_content: str
-    ) -> None:
-        """Both inline paths and the delegated agent omit a timeout override."""
-        step = commit_prompt_content.split("## Step 12:", 1)[1].split("## Step 13:", 1)[
-            0
-        ]
-        agent = (synapse_path() / "claude-agents" / "commit-final-gate.md").read_text()
-        configs = [
-            json.loads(line.strip())
-            for line in step.splitlines()
-            if line.strip().startswith('{"operation":"write","phase":"checks"')
-        ]
-        configs += [
-            json.loads(line.split("`")[1])
-            for line in agent.splitlines()
-            if '"phase":"checks"' in line
-        ]
-        assert len(configs) == 3
-        assert all(config.get("force_fresh") is True for config in configs)
-        assert all("test_timeout" not in config for config in configs)
-
-    # -- Compound engineering --
-
-    def test_pipeline_references_compound_engineering(
+    def test_native_commit_requires_the_authenticated_receipt(
         self, pipeline_content: str
     ) -> None:
-        """Pipeline references compound loop and manage_file."""
-        assert "compound" in pipeline_content.lower()
-        assert "manage_file" in pipeline_content
+        ordered = pipeline_content.split("## Ordered Pass", 1)[1].split(
+            "## First Blocker Repair", 1
+        )[0]
+        commit = pipeline_content.split("## Commit\n", 1)[1].split("## Optional", 1)[0]
+        assert 'gate_intent: "ordered-final"' in ordered
+        assert "staged_final_authorized" in ordered
+        assert "candidate_tree" in ordered
+        assert 'gate_intent: "commit-ordered-final"' in commit
+        assert "commit_sha" in commit and "committed_tree" in commit
+        assert "configured timeout and thresholds" in ordered
 
-    # -- Tooling --
-
-    def test_pipeline_uses_tools_not_scripts(self, commit_prompt_content: str) -> None:
-        """Commit prompt must not invoke scripts directly."""
-        forbidden = ".venv/bin/python .cortex/synapse/scripts"
-        assert forbidden not in commit_prompt_content
-
-    def test_pipeline_references_analyze(self, pipeline_content: str) -> None:
-        """Pipeline references analyze for end-of-session analysis."""
-        assert "analyze" in pipeline_content.lower()
-
-    def test_pipeline_requires_rules_loading(self, pipeline_content: str) -> None:
-        """Pipeline requires rules loading."""
-        assert "rules(" in pipeline_content or "rules" in pipeline_content.lower()
-
-    # -- Failure handling --
-
-    def test_pipeline_contains_markdown_lint_fallback(
+    def test_native_repair_restarts_at_the_first_check(
         self, pipeline_content: str
     ) -> None:
-        """Pipeline documents a markdown lint fallback mechanism."""
-        lower = pipeline_content.lower()
-        assert "markdown lint" in lower or "markdown_lint" in lower
-        assert any(kw in lower for kw in ("fallback", "fix", "fix_markdown"))
+        repair = pipeline_content.split("## First Blocker Repair", 1)[1].split(
+            "## Commit", 1
+        )[0]
+        assert "first_blocking_check" in repair
+        assert "at most three ordered pass attempts" in repair
+        assert "from the first check" in repair
+        assert "repeated tree" in repair
 
-    def test_pipeline_contains_mcp_disconnect_recovery(
+    def test_native_publication_needs_separate_authorization(
         self, pipeline_content: str
     ) -> None:
-        """Pipeline documents MCP disconnect recovery."""
-        lower = pipeline_content.lower()
-        assert "mcp" in lower
-        assert any(
-            kw in lower
-            for kw in ("disconnect", "connection closed", "connection error")
-        )
-        assert any(
-            kw in lower for kw in ("retry", "re-run", "fallback", "circuit-breaker")
-        )
-
-    def test_pipeline_has_fix_loop_with_iteration_limit(
-        self, pipeline_content: str
-    ) -> None:
-        """Pipeline defines fix loops with iteration limit."""
-        lower = pipeline_content.lower()
-        assert (
-            any(
-                f"{n} iteration" in lower or f"{n} time" in lower or f"max {n}" in lower
-                for n in range(2, 6)
-            )
-            or "repeat up to" in lower
-        ), "Pipeline must specify an iteration limit for fix loops"
-
-    # -- Fix-loop re-run guidance --
-
-    def test_pipeline_has_type_quality_rerun_after_fixes(
-        self, pipeline_content: str
-    ) -> None:
-        """Pipeline requires re-running quality after type/lint fixes."""
-        lower = pipeline_content.lower()
-        assert "re-run" in lower or "re_run" in lower
-        assert "format" in lower and "quality" in lower
-        assert "type" in lower
-
-    # -- Plan status / side-effect guidance --
-
-    def test_pipeline_contains_markdown_fix_guidance(
-        self, pipeline_content: str
-    ) -> None:
-        """Pipeline contains markdown fix guidance."""
-        lower = pipeline_content.lower()
-        assert "markdown" in lower
-
-    # -- Synapse submodule --
-
-    def test_pipeline_handles_synapse_submodule_commit(
-        self, pipeline_content: str
-    ) -> None:
-        """Pipeline handles Synapse submodule commit in Phase C."""
-        lower = pipeline_content.lower()
-        assert "submodule" in lower
-        assert "synapse" in lower
-        assert "commit" in lower
-
-    def test_pipeline_stages_submodule_pointer(self, pipeline_content: str) -> None:
-        """Pipeline stages submodule pointer in Step 13 when Synapse was committed."""
-        assert "git add .cortex/synapse" in pipeline_content
-
-    def test_pipeline_pushes_submodule_before_superproject(
-        self, pipeline_content: str
-    ) -> None:
-        """Pipeline pushes Synapse submodule before superproject in Step 14."""
-        lower = pipeline_content.lower()
-        assert "push" in lower and "submodule" in lower
-
-    # -- Git safety --
-
-    def test_pipeline_defines_git_safety(self, pipeline_content: str) -> None:
-        """Pipeline defines git safety rules."""
-        lower = pipeline_content.lower()
-        assert "git add" in lower
-        assert ".env" in pipeline_content or "sensitive" in lower
-
-    def test_pipeline_includes_split_commit_hint_for_multi_goal_changes(
-        self, pipeline_content: str
-    ) -> None:
-        """Commit prompt warns about multi-goal scope and split commits."""
-        lower = pipeline_content.lower()
-        assert "split" in lower and "commit" in lower
-        assert "multi-goal" in lower or "multiple unrelated goals" in lower
-        assert "single-goal session pattern" in lower
-
-    def test_pipeline_includes_session_discipline_section(
-        self, pipeline_content: str
-    ) -> None:
-        """Commit prompt exposes Session Discipline (CLAUDE.md parity) before phases."""
-        assert "## Session Discipline" in pipeline_content
-        assert "CLAUDE.md" in pipeline_content
-        assert "Step 13" in pipeline_content
+        assert "Publishing is a separate" in pipeline_content
+        assert "needs explicit authorization" in pipeline_content
+        assert "git push" not in pipeline_content
 
 
 class TestImplementPromptRefactoringGuidance:

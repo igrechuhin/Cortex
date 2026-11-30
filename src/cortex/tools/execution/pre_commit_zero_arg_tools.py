@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -46,13 +47,22 @@ from cortex.tools.execution.pre_commit_config import (
     as_bool,
     as_float,
     as_int,
+    prefer_newer_fix_checks,
     read_pipeline_phase_config,
 )
 from cortex.tools.execution.pre_commit_dirty_state import PipelineDirtyTracker
 from cortex.tools.execution.pre_commit_docs_memory_helpers import (
     run_docs_and_memory_bank_sync_impl,
 )
+from cortex.tools.execution.pre_commit_fix_inputs import capture_fix_inputs
 from cortex.tools.execution.pre_commit_fix_quality import autofix_impl
+from cortex.tools.execution.pre_commit_ordered import (
+    FIX_GATE_INTENTS,
+    FIX_IDLE_INTENT,
+    FIX_INPUTS_INTENT,
+    OrderedGate,
+    ordered_gate_scope,
+)
 from cortex.tools.execution.pre_commit_phase_dispatch import (
     PreCommitPhase,
     phase_to_checks,
@@ -281,6 +291,7 @@ _QUALITY_GATE_DEFAULTS: dict[str, object] = {
     "test_filter": None,
     "gate_intent": None,
     "commit_message": None,
+    "candidate_tree": None,
     "coverage_threshold": 0.90,
     "test_timeout": DEFAULT_TEST_TIMEOUT,
     "force_fresh": True,
@@ -294,6 +305,9 @@ def _read_quality_gate_config(root: Path) -> tuple[int, float, bool, dict[str, o
     project_timeout = effective_test_timeout(root)
     defaults = {**_QUALITY_GATE_DEFAULTS, "test_timeout": project_timeout}
     cfg = read_pipeline_phase_config(root, "commit", "checks", defaults)
+    cfg = prefer_newer_fix_checks(
+        root, defaults, cfg, (*FIX_GATE_INTENTS, FIX_INPUTS_INTENT, FIX_IDLE_INTENT)
+    )
     return (
         as_int(cfg.get("test_timeout"), project_timeout),
         as_float(cfg.get("coverage_threshold"), 0.90),
@@ -336,24 +350,76 @@ def trim_passing_quality_gate_result(result: ModelDict) -> ModelDict:
     return result
 
 
+_FINAL_GATE_INTENTS = (
+    "staged-final",
+    "verify-staged-final",
+    "commit-staged-final",
+    "ordered-final",
+    "verify-ordered-final",
+    "commit-ordered-final",
+)
+
+
 async def run_quality_gate_inner(
     ctx: MCPContext | None, env: ExecutionEnvironment
 ) -> ModelDict:
     """Resolve config and spawn Phase A quality gate."""
     root = get_current_project_root() or Path(await get_or_resolve_project_root(ctx))
-    timeout, coverage_threshold, force_fresh, cfg = _read_quality_gate_config(root)
     try:
+        timeout, coverage_threshold, force_fresh, cfg = _read_quality_gate_config(root)
         test_filter = validate_test_filter(cfg.get("test_filter"))
     except ValueError as exc:
         return {"status": "error", "error": str(exc), "preflight_passed": False}
     intent = cfg.get("gate_intent")
-    if intent in ("staged-final", "verify-staged-final", "commit-staged-final"):
+    if intent in _FINAL_GATE_INTENTS:
         return await _run_staged_gate(
             root, str(intent), timeout, coverage_threshold, test_filter, ctx, env, cfg
         )
-    return await _run_regular_gate(
-        root, timeout, coverage_threshold, force_fresh, cfg, test_filter, ctx, env
+    if intent == FIX_INPUTS_INTENT:
+        return await _read_fix_inputs(root)
+    if intent not in FIX_GATE_INTENTS:
+        return await _run_regular_gate(
+            root, timeout, coverage_threshold, force_fresh, cfg, test_filter, ctx, env
+        )
+    return await _run_ordered_gate(
+        root,
+        OrderedGate(str(intent)),
+        timeout,
+        coverage_threshold,
+        test_filter,
+        ctx,
+        env,
     )
+
+
+async def _read_fix_inputs(root: Path) -> ModelDict:
+    """Return read-only working inputs for the Fix coordinator."""
+    try:
+        inputs = await asyncio.to_thread(capture_fix_inputs, root)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"status": "error", "error": f"Could not identify Fix inputs: {exc}"}
+    return {"status": "success", **inputs.model_dump(mode="json")}
+
+
+async def _run_ordered_gate(
+    root: Path,
+    mode: OrderedGate,
+    timeout: int,
+    coverage_threshold: float,
+    test_filter: str | None,
+    ctx: MCPContext | None,
+    env: ExecutionEnvironment,
+) -> ModelDict:
+    if test_filter is not None:
+        return {
+            "status": "error",
+            "preflight_passed": False,
+            "error": "Ordered gates do not accept a test filter",
+        }
+    with ordered_gate_scope(mode):
+        return await _spawn_and_poll_phase_a(
+            root, timeout, coverage_threshold, True, ctx, env
+        )
 
 
 async def _run_staged_gate(
@@ -374,16 +440,19 @@ async def _run_staged_gate(
         )
 
     message = cfg.get("commit_message")
-    return await staged_swift_gate(
-        root,
-        intent=intent,
-        ctx=ctx,
-        timeout=timeout,
-        threshold=coverage_threshold,
-        test_filter=test_filter,
-        invoke=invoke_final,
-        commit_message=message if isinstance(message, str) else None,
-    )
+    tree = cfg.get("candidate_tree")
+    with ordered_gate_scope(OrderedGate.COMMIT):
+        return await staged_swift_gate(
+            root,
+            intent=intent,
+            ctx=ctx,
+            timeout=timeout,
+            threshold=coverage_threshold,
+            test_filter=test_filter,
+            invoke=invoke_final,
+            commit_message=message if isinstance(message, str) else None,
+            expected_tree=tree if isinstance(tree, str) else None,
+        )
 
 
 async def _run_regular_gate(

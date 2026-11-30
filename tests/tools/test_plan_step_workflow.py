@@ -394,3 +394,23 @@ async def test_finalize_step_without_glossary_is_unchecked(
     assert fin["status"] == "success"
     assert fin["terminology_summary"] == "Not checked (no glossary)"
     assert fin["terminology_findings"] == []
+
+
+@pytest.mark.asyncio
+async def test_finalize_step_does_not_recreate_reversibly_archived_slug(
+    tmp_path: Path,
+) -> None:
+    await _fill_plan_for_finalize(tmp_path, "deferred-step")
+    plans = get_cortex_path(tmp_path, CortexResourceType.PLANS)
+    archived = plans / "archive/Deferred/deferred-step.md"
+    archived.parent.mkdir(parents=True)
+    _ = archived.write_text("---\nstatus: PENDING\n---\n", encoding="utf-8")
+    draft = plans / "draft-deferred-step.md"
+    original = draft.read_bytes()
+
+    result, register = await _invoke_finalize_step(tmp_path, "deferred-step")
+
+    assert result["status"] == "error", result
+    register.assert_not_awaited()
+    assert not (plans / "deferred-step.md").exists()
+    assert draft.read_bytes() == original

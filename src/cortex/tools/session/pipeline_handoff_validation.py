@@ -18,6 +18,7 @@ _VALID_PHASES: frozenset[str] = frozenset(
         "preflight",
         "checks",
         "docs",
+        "candidate",
         "validate",
         "final-gate",
         "select",
