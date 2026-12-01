@@ -11,7 +11,6 @@
 
 ## Future Enhancements
 
-
 ## Pending plans (from .cortex/plans)
 
 ### Pipeline Infrastructure
