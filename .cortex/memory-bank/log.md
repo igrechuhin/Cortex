@@ -1,23 +1,5 @@
 # Cortex Operations Log
 
-## [2026-09-08T19:34] plan | Created plan: Test Plan
-
-## [2026-09-08T19:40] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T19:45] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T19:45] plan | Created plan: Mini
-
-## [2026-09-08T19:45] plan | Created plan: Mini ·2
-
-## [2026-09-08T19:45] plan | Created plan: Demo Plan
-
-## [2026-09-08T19:45] plan | Created plan: Mini ·3
-
-## [2026-09-08T19:46] plan | Created plan: Mini
-
-## [2026-09-08T19:46] plan | Created plan: Demo Plan
-
 ## [2026-09-08T19:46] plan | Created plan: Demo Plan ·2
 
 ## [2026-09-08T19:46] plan | Created plan: Demo Plan ·3
@@ -2323,3 +2305,27 @@ status=success; changed_files=None
 ## [2026-12-01T12:31] lint | Quality gate passed
 
 ## [2026-12-01T12:47] lint | Quality gate passed
+
+## [2026-12-01T15:58] lint | Quality gate failed
+
+## [2026-12-01T21:06] plan | Created plan: Preserve single Cortex commit verification across client disconnects
+
+## [2026-12-01T21:32] lint | Quality gate failed
+
+## [2026-12-01T21:34] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-12-01T21:36] lint | Quality gate failed
+
+## [2026-12-01T21:39] lint | Quality gate failed
+
+## [2026-12-01T21:41] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-12-01T21:43] lint | Quality gate passed
+
+## [2026-12-01T21:44] plan | Completed plan: Preserve single Cortex commit verification across client disconnects
+
+One supervised worker runs ordered verification and commits the exact authorized tree after disconnect. The focused Cortex gate passed, and the fixture recorded a single suite invocation with idempotent reconnects and rejection of failed or changed inputs.

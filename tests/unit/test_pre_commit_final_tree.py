@@ -1,10 +1,15 @@
 """Tests for the opt-in commit staged candidate verifier."""
 
+import json
 import subprocess
+import sys
+import time
 from pathlib import Path
+from typing import cast
 
 import pytest
 
+from cortex.tools.execution import pre_commit_durable_commit as durable_commit
 from cortex.tools.execution.pre_commit_final_ref_guard import commit_verified_tree
 from cortex.tools.execution.pre_commit_final_tree import (
     FinalGateAuthority,
@@ -14,6 +19,7 @@ from cortex.tools.execution.pre_commit_final_tree import (
     StagedCandidate,
     capture_staged_candidate,
 )
+from cortex.tools.execution.session_paths import session_dir
 
 RUN = "123456789abc"
 
@@ -220,3 +226,248 @@ def _install_index_changing_hook(root: Path) -> None:
         "#!/bin/sh\nprintf '%s\\n' '// drifted' > input.swift\ngit add -- input.swift\n"
     )
     hook.chmod(0o755)
+
+
+def _prepare_ordered_commit(repo: Path) -> tuple[StagedCandidate, Path]:
+    _require_reference_hook(repo)
+    _run_git(repo, "config", "user.name", "Test")
+    _run_git(repo, "config", "user.email", "test@example.invalid")
+    _run_git(repo, "config", "commit.gpgSign", "false")
+    _ = (repo / ".git" / "info" / "exclude").write_text(".cortex/\n")
+    _ = (repo / "input.swift").write_text("// prepared")
+    _run_git(repo, "add", "--", "input.swift")
+    candidate = capture_staged_candidate(repo)
+    session = session_dir(repo) / RUN / "commit"
+    session.mkdir(parents=True)
+    _ = (session / "pipeline.json").write_text(
+        json.dumps(
+            {
+                "session_id": RUN,
+                "pipeline": "commit",
+                "phases": {
+                    name: {"status": "complete", "phase_status": "completed"}
+                    for name in ("preflight", "docs", "candidate")
+                },
+            }
+        )
+    )
+    return candidate, session / "checks-task.json"
+
+
+def _write_commit_task(task: Path, candidate: StagedCandidate, job: str | None) -> None:
+    payload = {
+        "gate_intent": "run-ordered-commit",
+        "candidate_tree": candidate.tree,
+        "commit_message": "verified fixture",
+        "commit_job_id": job,
+    }
+    _ = task.write_text(json.dumps(payload))
+
+
+_ORDERED_WORKER_FIXTURE = r"""
+import time
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from cortex.services.framework_adapters.base import CheckResult, TestResult
+from cortex.tools.execution import pre_commit_ordered as ordered
+from cortex.tools.execution import pre_commit_worker as worker
+
+
+def _pass_check(*args, **kwargs):
+    return CheckResult(check_type="fixture", success=True, output="fixture check")
+
+
+def _suite(*args, **kwargs):
+    with Path(".git/suite-invocations").open("a") as stream:
+        stream.write("full suite\n")
+    deadline = time.monotonic() + 30
+    marker = Path(".git/caller-returned")
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    passed = marker.exists() and not Path(".git/fail-tests").exists()
+    return TestResult(
+        success=passed, tests_run=1, tests_passed=int(passed),
+        tests_failed=int(not passed), coverage=1.0, pass_rate=float(passed),
+        output="fixture suite", errors=[] if passed else ["failed fixture suite"],
+    )
+
+
+adapter = SimpleNamespace(project_root=Path.cwd(), type_check=_pass_check)
+with ExitStack() as stack:
+    for check in ("_format", "_lint", "_script", "_docs", "execute_structural_quality"):
+        stack.enter_context(patch.object(ordered, check, _pass_check))
+    stack.enter_context(patch.object(ordered, "run_static_parity", lambda root: None))
+    stack.enter_context(patch.object(ordered, "run_build_parity", lambda root: None))
+    stack.enter_context(patch.object(ordered, "_run_tests", _suite))
+    stack.enter_context(patch.object(worker, "check_descriptive_names", _pass_check))
+    stack.enter_context(patch.object(
+        worker, "_resolve_ordered_adapter", return_value=(adapter, "swift")
+    ))
+    stack.enter_context(patch.object(
+        worker, "run_markdown_lint", return_value={"files_with_errors": 0}
+    ))
+    worker.main()
+"""
+
+_ORDERED_CALLER_FIXTURE = f"""
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+from cortex.core.execution_env import LocalExecutionEnvironment
+from cortex.core.usage_context import set_current_project_root
+from cortex.tools.execution import pre_commit_durable_commit as durable
+
+os.environ["CORTEX_PIPELINE_SESSION_ID"] = {RUN!r}
+set_current_project_root(Path.cwd())
+from cortex.tools.execution.pre_commit_zero_arg_tools import run_quality_gate_with_env
+build = durable.build_worker_cmd
+
+def instrument(*args, **kwargs):
+    cmd = build(*args, **kwargs)
+    return [sys.executable, ".git/ordered-fixture.py", *cmd[3:]]
+
+with patch.object(durable, "build_worker_cmd", instrument):
+    result = asyncio.run(run_quality_gate_with_env(MagicMock(), LocalExecutionEnvironment()))
+    print(json.dumps(result), flush=True)
+"""
+
+
+def _write_ordered_fixture_scripts(repo: Path) -> list[str]:
+    root = repo / ".git"
+    worker = root / "ordered-fixture.py"
+    _ = worker.write_text(_ORDERED_WORKER_FIXTURE)
+    caller = root / "ordered-caller.py"
+    _ = caller.write_text(_ORDERED_CALLER_FIXTURE)
+    return [sys.executable, str(caller)]
+
+
+def _call_gate(cmd: list[str], repo: Path) -> dict[str, object]:
+    result: object = json.loads(
+        subprocess.check_output(cmd, cwd=repo, text=True, timeout=15)
+    )
+    assert isinstance(result, dict)
+    return cast(dict[str, object], result)
+
+
+def _assert_parallel_retry(
+    cmd: list[str], repo: Path, launched: dict[str, object]
+) -> None:
+    with subprocess.Popen(cmd, cwd=repo, stdout=subprocess.PIPE, text=True) as retry:
+        concurrent = json.loads(
+            subprocess.check_output(cmd, cwd=repo, text=True, timeout=15)
+        )
+        duplicate = json.loads(retry.communicate(timeout=15)[0])
+    assert concurrent == duplicate == launched
+
+
+def _release_ordered_suite(repo: Path, outcome: str) -> None:
+    root = repo / ".git"
+    deadline = time.monotonic() + 10
+    while not (root / "suite-invocations").exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert (root / "suite-invocations").exists()
+    # The triggering interpreter has exited before the suite is allowed to pass.
+    if outcome == "changed-index":
+        _ = (repo / "input.swift").write_text("// different staged candidate")
+        _run_git(repo, "add", "--", "input.swift")
+    if outcome == "failed-tests":
+        (root / "fail-tests").touch()
+    (root / "caller-returned").touch()
+
+
+def _poll_ordered_commit(cmd: list[str], repo: Path) -> dict[str, object]:
+    deadline = time.monotonic() + 15
+    result = _call_gate(cmd, repo)
+    while result["status"] == "running" and time.monotonic() < deadline:
+        result = _call_gate(cmd, repo)
+    return result
+
+
+def _assert_ordered_commit_result(
+    repo: Path,
+    candidate: StagedCandidate,
+    launched: dict[str, object],
+    result: dict[str, object],
+    outcome: str,
+) -> None:
+    current = capture_staged_candidate(repo)
+    if outcome == "success":
+        assert result["status"] == "success", result
+        assert result["job_id"] == launched["job_id"]
+        assert result["committed_tree"] == candidate.tree
+        assert result["commit_sha"] == current.head
+        assert result["commit_sha"] != candidate.head
+    else:
+        assert result["status"] == "error", result
+        assert current.head == candidate.head
+        assert "commit_sha" not in result
+    assert (repo / ".git" / "suite-invocations").read_text().splitlines() == [
+        "full suite"
+    ]
+
+
+@pytest.mark.timeout(45)
+@pytest.mark.parametrize("outcome", ["success", "failed-tests", "changed-index"])
+def test_ordered_commit_survives_caller_exit(repo: Path, outcome: str) -> None:
+    """Fresh callers reconnect to one native worker and the original commit."""
+    candidate, task = _prepare_ordered_commit(repo)
+    command = _write_ordered_fixture_scripts(repo)
+    _write_commit_task(task, candidate, None)
+    launched = _call_gate(command, repo)
+    assert launched["status"] == "running"
+    job = launched["job_id"]
+    assert isinstance(job, str)
+    _write_commit_task(task, candidate, "wrong-job")
+    assert _call_gate(command, repo)["status"] == "error"
+    _write_commit_task(task, candidate, job)
+    _assert_parallel_retry(command, repo, launched)
+    _release_ordered_suite(repo, outcome)
+    result = _poll_ordered_commit(command, repo)
+    _assert_ordered_commit_result(repo, candidate, launched, result, outcome)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("root", "/another"),
+        ("branch", "refs/heads/another"),
+        ("head", "another"),
+        ("index_hash", "b" * 64),
+        ("tree", "another"),
+    ],
+)
+def test_ordered_commit_rejects_drift(
+    tmp_path: Path, field: str, value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    candidate = StagedCandidate(
+        root=str(tmp_path),
+        head="head",
+        index_hash="a" * 64,
+        tree="tree",
+        branch="refs/heads/main",
+    )
+    request = durable_commit.OrderedCommitRequest(
+        candidate=candidate, message="authorized", deadline=time.time() + 60
+    )
+
+    def changed(_root: Path) -> StagedCandidate:
+        return candidate.model_copy(update={field: value})
+
+    monkeypatch.setattr(durable_commit, "capture_staged_candidate", changed)
+    with pytest.raises(ValueError, match="candidate changed"):
+        request.check_candidate(tmp_path)
+
+
+def test_ordered_commit_rejects_expired_attempt(tmp_path: Path) -> None:
+    candidate = StagedCandidate(root=str(tmp_path), head="head", index_hash="a" * 64)
+    request = durable_commit.OrderedCommitRequest(
+        candidate=candidate, message="authorized", deadline=time.time() - 1
+    )
+    with pytest.raises(ValueError, match="attempt expired"):
+        request.check_candidate(tmp_path)

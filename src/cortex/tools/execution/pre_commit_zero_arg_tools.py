@@ -54,6 +54,10 @@ from cortex.tools.execution.pre_commit_dirty_state import PipelineDirtyTracker
 from cortex.tools.execution.pre_commit_docs_memory_helpers import (
     run_docs_and_memory_bank_sync_impl,
 )
+from cortex.tools.execution.pre_commit_durable_commit import (
+    DURABLE_COMMIT_INTENT,
+    run_durable_commit,
+)
 from cortex.tools.execution.pre_commit_fix_inputs import capture_fix_inputs
 from cortex.tools.execution.pre_commit_fix_quality import autofix_impl
 from cortex.tools.execution.pre_commit_ordered import (
@@ -291,6 +295,7 @@ _QUALITY_GATE_DEFAULTS: dict[str, object] = {
     "test_filter": None,
     "gate_intent": None,
     "commit_message": None,
+    "commit_job_id": None,
     "candidate_tree": None,
     "coverage_threshold": 0.90,
     "test_timeout": DEFAULT_TEST_TIMEOUT,
@@ -351,6 +356,7 @@ def trim_passing_quality_gate_result(result: ModelDict) -> ModelDict:
 
 
 _FINAL_GATE_INTENTS = (
+    DURABLE_COMMIT_INTENT,
     "staged-final",
     "verify-staged-final",
     "commit-staged-final",
@@ -372,7 +378,7 @@ async def run_quality_gate_inner(
         return {"status": "error", "error": str(exc), "preflight_passed": False}
     intent = cfg.get("gate_intent")
     if intent in _FINAL_GATE_INTENTS:
-        return await _run_staged_gate(
+        return await _run_final_gate(
             root, str(intent), timeout, coverage_threshold, test_filter, ctx, env, cfg
         )
     if intent == FIX_INPUTS_INTENT:
@@ -420,6 +426,37 @@ async def _run_ordered_gate(
         return await _spawn_and_poll_phase_a(
             root, timeout, coverage_threshold, True, ctx, env
         )
+
+
+async def _run_final_gate(
+    root: Path,
+    intent: str,
+    timeout: int,
+    threshold: float,
+    test_filter: str | None,
+    ctx: MCPContext | None,
+    env: ExecutionEnvironment,
+    cfg: Mapping[str, object],
+) -> ModelDict:
+    if intent != DURABLE_COMMIT_INTENT:
+        return await _run_staged_gate(
+            root, intent, timeout, threshold, test_filter, ctx, env, cfg
+        )
+    if ctx is None or test_filter is not None:
+        return {
+            "status": "error",
+            "preflight_passed": False,
+            "error": "Ordered commit requires an unfiltered native MCP session",
+        }
+    return await run_durable_commit(
+        root,
+        cfg.get("candidate_tree"),
+        cfg.get("commit_message"),
+        timeout,
+        threshold,
+        env,
+        requested_job=cfg.get("commit_job_id"),
+    )
 
 
 async def _run_staged_gate(

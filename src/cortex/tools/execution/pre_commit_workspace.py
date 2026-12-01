@@ -143,6 +143,9 @@ def process_group_alive(pgid: int | None) -> bool:
 
 def _has_completion_receipt(root: Path, record: WorkspaceLease) -> bool:
     from cortex.tools.execution.pre_commit_detached import fix_result_path
+    from cortex.tools.execution.pre_commit_durable_commit import (
+        ordered_commit_result_path,
+    )
     from cortex.tools.execution.pre_commit_process import pre_commit_result_path
 
     if record.attempt_id is None:
@@ -151,6 +154,7 @@ def _has_completion_receipt(root: Path, record: WorkspaceLease) -> bool:
     for result_path in (
         pre_commit_result_path(directory, record.request_id),
         fix_result_path(directory, record.request_id),
+        ordered_commit_result_path(directory, record.request_id),
     ):
         try:
             receipt = _CompletionReceipt.model_validate_json(result_path.read_bytes())

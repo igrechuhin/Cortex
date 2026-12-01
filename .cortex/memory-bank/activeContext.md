@@ -11,6 +11,8 @@
 
 - ✅ **Run commit SwiftPM tests once on the final staged tree** - COMPLETE (2026-12-01) - The optional staged-final SwiftPM path runs the full suite after the mandatory guards on the prepared Git tree. The public gate regression confirms one worker launch, same-tree verification and single-use authorization for both staged modes. Cortex gate da0f3911eff4 passed 9,160 tests with four skipped and 92.17% coverage. TradeWing activation remains outside this plan.
 
+- ✅ **Preserve single Cortex commit verification across client disconnects** - COMPLETE (2026-12-01) - One supervised worker runs ordered verification and commits the exact authorized tree after disconnect. The focused Cortex gate passed, and the fixture recorded a single suite invocation with idempotent reconnects and rejection of failed or changed inputs.
+
 ## Completed Work (2026-11-30)
 
 - ✅ **Restart ordered Cortex Commit checks** - COMPLETE (2026-11-30) - Ordered shared verification now stops at the first blocker and both Cortex Commit entries restart from the first check after a repair. The authenticated worker and Git reference guard bind local commit creation to the exact final candidate. Full native quality passed with 9,104 tests and 92.20% coverage. A fresh MCP connection verified scoped rumdl and stale authorization routing.

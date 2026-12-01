@@ -405,6 +405,7 @@ def _parse_worker_args() -> argparse.Namespace:
     _ = parser.add_argument("--include-markdown-lint", action="store_true")
     _ = parser.add_argument("--quality-gate", action="store_true")
     _ = parser.add_argument("--gate-test-intent", default=None)
+    _ = parser.add_argument("--authorized-commit", default=None)
     _ = parser.add_argument("--result-file", required=True)
     _ = parser.add_argument("--project-root", required=True)
     return parser.parse_args()
@@ -509,9 +510,26 @@ def _run_worker_once(
     quality_gate: bool = False,
 ) -> None:
     """Run checks and write success result; raises on failure."""
+    from cortex.tools.execution.pre_commit_durable_commit import (
+        OrderedCommitRequest,
+        complete_ordered_commit,
+    )
+
+    root = Path(args.project_root)
+    raw_commit = getattr(args, "authorized_commit", None)
+    commit = None
+    if raw_commit is not None:
+        if args.ordered_gate is not OrderedGate.COMMIT or args.test_filter is not None:
+            raise ValueError("An ordered commit requires unfiltered full verification")
+        commit = OrderedCommitRequest.model_validate_json(raw_commit)
+        commit.check_candidate(root)
     if _maybe_write_early_exit(args, result_path, started, pid, quality_gate):
         return
     checks_result, markdown_result = _run_worker_checks(args, result_path, quality_gate)
+    if commit is not None:
+        checks_result = complete_ordered_commit(
+            root, commit, checks_result, markdown_result, args.coverage_threshold
+        )
     _write_success_result(
         result_path, started, pid, checks_result, markdown_result, quality_gate
     )
@@ -678,8 +696,9 @@ def main() -> None:
         final_worker_challenge(receive_worker_challenge(), worker=True),
         worker_lease(Path(args.project_root)),
     ):
-        if _execute_worker(args):
-            sys.exit(1)
+        worker_failed = _execute_worker(args)
+    if worker_failed:
+        sys.exit(1)
 
 
 def _execute_worker(args: argparse.Namespace) -> bool:
