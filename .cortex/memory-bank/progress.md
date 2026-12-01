@@ -5,6 +5,11 @@
 
 - **Enforce descriptive names in Cortex quality gates** - COMPLETE. Cortex now requires names that describe their domain role. The shared quality worker rejects recognized tracking prefixes in new Swift or Python declarations and filenames, with exact sourced exceptions for legitimate names. Native Do and staged Commit fixture probes rejected both TW05 examples and the filename. The full M1 gate passed 9,133 tests with four skipped and 92.26% coverage.
 - **Enforce plan acceptance criteria** - COMPLETE. Versioned Cortex plans require checkable mandatory criteria before readiness and passing results with linked evidence before completion. Native MCP probes verified the 94.4% refusal, 95% retry, alternate completion routes and legacy compatibility. The fresh M1 gate passed 9,158 tests with four skipped and 92.17% coverage.
+- **Run commit SwiftPM tests once on the final staged tree** - COMPLETE. The optional staged-final SwiftPM path runs the full suite after the mandatory guards on the prepared Git tree. The public gate regression confirms one worker launch, same-tree verification and single-use authorization for both staged modes. Cortex gate da0f3911eff4 passed 9,160 tests with four skipped and 92.17% coverage. TradeWing activation remains outside this plan.
+- <!-- memory_type: status -->
+- <!-- memory_type: status -->
+**TradeWing scoped data root and reader adapters** - PARTIAL. Documented the separately pinned sibling-root boundary, exact v5 reader and v6 preparation contracts, and a fixture-only smoke and rollback. Seven synthetic containment and descriptor cases passed with repository type checks and Markdown in Cortex gate 3f5f50aa82db. Remaining work depends on the live target chat MCP identity and the preparation owner's approved isolation for v6 and its audit inputs. Docs: docs/guides/tradewing-scoped-adapters.md.
+**Project Access bootstrap and owned quality runs** - PARTIAL. Updated the Cortex 1.2.0 changelog and verified a local source distribution and wheel. Release acceptance still requires real package and plugin startup on the exact candidate revision in an executor with network access, followed by maintainer review.
 
 ## 2026-11-30
 

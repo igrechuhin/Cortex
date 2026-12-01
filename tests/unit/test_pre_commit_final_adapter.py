@@ -277,28 +277,38 @@ def public_ordered_gate(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("intent", "other_intent"),
+    [("ordered-final", "staged-final"), ("staged-final", "ordered-final")],
+)
 async def test_public_quality_entry_commits_only_owned_tree_once(
     public_ordered_gate: tuple[
         Callable[[str], Awaitable[ModelDict]], MagicMock, AsyncMock
     ],
+    intent: str,
+    other_intent: str,
 ) -> None:
     call, write, spawn = public_ordered_gate
 
-    early = await call("commit-ordered-final")
+    early = await call(f"commit-{intent}")
     assert early["preflight_passed"] is False
     write.assert_not_called()
+    spawn.assert_not_awaited()
 
-    result = await call("ordered-final")
+    result = await call(intent)
     assert result["staged_final_authorized"] is True
     assert result["candidate_tree"] == "candidate-tree"
 
-    optional = await call("verify-staged-final")
-    assert optional["preflight_passed"] is False
+    different_mode = await call(f"verify-{other_intent}")
+    assert different_mode["preflight_passed"] is False
+    verified = await call(f"verify-{intent}")
+    assert verified["staged_final_authorized"] is True
+    assert verified["candidate_tree"] == "candidate-tree"
 
-    committed = await call("commit-ordered-final")
+    committed = await call(f"commit-{intent}")
     assert committed["commit_sha"] == "test-commit"
     assert committed["committed_tree"] == "candidate-tree"
-    repeated = await call("commit-ordered-final")
+    repeated = await call(f"commit-{intent}")
     assert repeated["preflight_passed"] is False
     write.assert_called_once()
     spawn.assert_awaited_once()

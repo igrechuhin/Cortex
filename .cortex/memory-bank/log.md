@@ -1,23 +1,5 @@
 # Cortex Operations Log
 
-## [2026-09-08T19:33] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T19:33] plan | Created plan: Mini
-
-## [2026-09-08T19:33] plan | Created plan: Mini ·2
-
-## [2026-09-08T19:33] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T19:33] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T19:33] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T19:33] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T19:33] plan | Created plan: Mini ·3
-
-## [2026-09-08T19:33] plan | Created plan: Mini ·4
-
 ## [2026-09-08T19:34] plan | Created plan: Test Plan
 
 ## [2026-09-08T19:40] plan | Created plan: Smoke Test Plan
@@ -2319,3 +2301,25 @@ Versioned Cortex plans require checkable mandatory criteria before readiness and
 ## [2026-12-01T10:15] plan | Completed plan: Enforce plan acceptance criteria ·2
 
 Versioned Cortex plans require checkable mandatory criteria before readiness and passing results with linked evidence before completion. Native MCP probes verified the 94.4% refusal, 95% retry, alternate completion routes and legacy compatibility. The fresh M1 gate passed 9,158 tests with four skipped and 92.17% coverage.
+
+## [2026-12-01T11:41] lint | Quality gate passed
+
+## [2026-12-01T11:42] plan | Completed plan: Run commit SwiftPM tests once on the final staged tree
+
+The optional staged-final SwiftPM path runs the full suite after the mandatory guards on the prepared Git tree. The public gate regression confirms one worker launch, same-tree verification and single-use authorization for both staged modes. Cortex gate da0f3911eff4 passed 9,160 tests with four skipped and 92.17% coverage. TradeWing activation remains outside this plan.
+
+## [2026-12-01T12:10] lint | Quality gate failed
+
+## [2026-12-01T12:11] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-12-01T12:17] lint | Quality gate passed
+
+## [2026-12-01T12:29] lint | Quality gate failed
+
+## [2026-12-01T12:30] lint | Quality gate failed
+
+## [2026-12-01T12:31] lint | Quality gate passed
+
+## [2026-12-01T12:47] lint | Quality gate passed

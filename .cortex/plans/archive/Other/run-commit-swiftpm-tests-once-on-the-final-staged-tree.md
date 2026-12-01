@@ -1,5 +1,5 @@
 ---
-status: PENDING
+status: DONE
 ---
 
 ## Goal

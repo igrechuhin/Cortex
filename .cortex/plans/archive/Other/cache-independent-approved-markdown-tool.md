@@ -17,8 +17,6 @@ Make the official Cortex Markdown gate use an approved locked installed rumdl wi
 
 Ilya approved scope C: “Надо сделать чтобы такой проблемы не было”. This is a first-party production resolver fix, not permission to retry denied shared-cache access, change sandbox permissions, install binaries, redirect caches or run ad hoc tests.
 
-Use the same isolated worktree /private/tmp/cortex-ab-session-quality-20261115 and the same source writer. The separate A/B plan is project-access-bootstrap-owned-quality-runs; its code and authored tests are stabilized, including real MCP startup after fixing an import cycle, but unit verification is pending. Preserve its snapshot at /tmp/cortex-ab-review.patch and /tmp/cortex-ab-stable-before-c-tree. Do not restart A/B or touch the original dirty checkout. Track C source delta and check status separately.
-
 Baseline resolver pre_commit_rumdl_resolve prefers uv run rumdl whenever uv exists. Installed interpreter/project tool routes are behind uv absence; the worker does not retry nonzero lint output. uv.lock pins rumdl 0.1.45, while package declarations allow newer versions. Read-only inspection found installed rumdl 0.1.45 metadata and a matching RECORD SHA-256 and size for its native executable. Its Python module wrapper searches a development target/release path, so it must not become an unverified fallback.
 
 ### Verification checkpoint (2026-11-15)
