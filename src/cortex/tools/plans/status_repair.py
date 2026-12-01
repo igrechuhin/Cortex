@@ -14,6 +14,7 @@ from cortex.core.exceptions import (
 from cortex.core.file_system import FileSystemManager
 from cortex.core.models import OperationStatus, PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import acceptance_error
 from cortex.core.plan_archive_category import reversible_archive_category
 from cortex.core.plan_identity import build_plan_identity_index
 from cortex.core.plan_metadata import read_plan_status_metadata
@@ -84,6 +85,8 @@ def _validate_repair_target(root: Path, path: Path) -> str | None:
 async def _write_repaired_status(
     manager: FileSystemManager, path: Path, raw: str
 ) -> bool:
+    if error := acceptance_error(raw, complete=True):
+        raise ValueError(error)
     updated = replace_plan_frontmatter_status(raw, PlanStatus.DONE)
     metadata = read_plan_status_metadata(updated)
     if (

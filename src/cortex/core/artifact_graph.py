@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from cortex.core.models._enums import PlanExecutionMode, PlanStatus
 from cortex.core.operator_plan_holds import read_operator_plan_holds
+from cortex.core.plan_acceptance import acceptance_error
 from cortex.core.plan_archive_category import (
     ReversibleArchiveCategory,
     reversible_archive_category,
@@ -59,6 +60,7 @@ class PlanNode(BaseModel):
     )
 
     operator_hold: str | None = None
+    acceptance_refusal: str | None = None
     has_partial_progress: bool = False
 
     @property
@@ -68,6 +70,7 @@ class PlanNode(BaseModel):
             self.archive_category is None
             and self.status_recognized
             and self.status == PlanStatus.DONE
+            and self.acceptance_refusal is None
         )
 
     @property
@@ -77,6 +80,8 @@ class PlanNode(BaseModel):
             return self.status
         if self.operator_hold or self.blocked_by:
             return PlanStatus.BLOCKED
+        if self.acceptance_refusal:
+            return PlanStatus.PENDING
         if self.status == PlanStatus.BLOCKED or (
             self.status == PlanStatus.PENDING and self.depends_on
         ):
@@ -90,6 +95,7 @@ class PlanNode(BaseModel):
             not self.archived
             and self.status_recognized
             and self.execution == PlanExecutionMode.AGENT
+            and self.acceptance_refusal is None
             and self.effective_status
             in {PlanStatus.PENDING, PlanStatus.READY, PlanStatus.IN_PROGRESS}
         )
@@ -193,7 +199,11 @@ def read_plan_dependencies_from_content(plan_content: str) -> list[str]:
 
 def _is_done_plan(plan_content: str) -> bool:
     metadata = read_plan_status_metadata(plan_content)
-    return metadata.recognized and metadata.status == PlanStatus.DONE
+    return (
+        metadata.recognized
+        and metadata.status == PlanStatus.DONE
+        and acceptance_error(plan_content, complete=True) is None
+    )
 
 
 def resolve_upstream_plans(plan_slug: str, plans_dir: Path) -> list[str]:
@@ -329,6 +339,9 @@ def _load_raw_nodes_and_edges(
             relative_path=row.relative_path,
             execution=_parse_plan_execution(text),
             operator_hold=holds.get(str(row.path.resolve())) if holds else None,
+            acceptance_refusal=acceptance_error(
+                text, complete=metadata.status == PlanStatus.DONE
+            ),
             has_partial_progress="## Partial Progress Log" in text.splitlines(),
         )
         for dep in deps:
@@ -379,7 +392,7 @@ def _partition_ready_blocked(
         if slug in cyclic_slugs:
             blocked.append(slug)
             continue
-        if status == PlanStatus.BLOCKED:
+        if status == PlanStatus.BLOCKED or node.acceptance_refusal:
             blocked.append(slug)
         else:
             ready.append(slug)

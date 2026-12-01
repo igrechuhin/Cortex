@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from cortex.core.exceptions import FileLockTimeoutError
 from cortex.core.file_system import FileSystemManager
+from cortex.core.plan_acceptance import validate_acceptance_preservation
 from cortex.core.pydantic_extra import EXTRA_FORBID
 from cortex.core.security import InputValidator
 from cortex.memory.wal import wal_atomic_write_bytes
@@ -161,6 +162,8 @@ def _patched_bytes(
         )
     if file_name in _ENTRY_TARGETS:
         _validate_entry_patch(before, after, request)
+    if file_name.startswith(".cortex/plans/"):
+        validate_acceptance_preservation(before.decode(), after.decode())
     return after
 
 

@@ -18,6 +18,7 @@ from cortex.core.execution_env import (
 )
 from cortex.core.models import JsonValue, ModelDict, OperationStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import initialize_plan_acceptance
 from cortex.core.plan_frontmatter_normalize import normalize_plan_files
 from cortex.core.pydantic_extra import EXTRA_FORBID
 from cortex.services.framework_adapters.detection import detect_language_at_path
@@ -296,7 +297,7 @@ def _annotate_autofix_output(root: Path, out: str) -> str:
 def _build_plan_stub_content(plan_title: str) -> str:
     """Create a minimal valid plan stub for missing roadmap references."""
     created_date = datetime.now(UTC).strftime("%Y-%m-%d")
-    return (
+    content = (
         "---\n"
         f'title: "{plan_title}"\n'
         'component: "memory-bank"\n'
@@ -311,6 +312,7 @@ def _build_plan_stub_content(plan_title: str) -> str:
         "## Goal\n\n"
         "Auto-created placeholder for missing roadmap reference.\n"
     )
+    return initialize_plan_acceptance(content)
 
 
 def _extract_missing_plan_paths_from_findings(root: Path) -> list[Path]:
@@ -339,7 +341,7 @@ def _apply_plan_frontmatter_autofix(root: Path) -> list[str]:
     ]
 
 
-def _apply_memory_bank_lint_autofix(root: Path) -> list[str]:
+def apply_memory_bank_lint_autofix(root: Path) -> list[str]:
     """Apply safe memory-bank housekeeping fixes and return changed files."""
     changed_files: list[str] = _apply_plan_frontmatter_autofix(root)
     for path in _extract_missing_plan_paths_from_findings(root):
@@ -363,7 +365,7 @@ def _merge_memory_bank_autofix_output(root: Path, out: str) -> str:
     parsed = cast(ModelDict, parsed_obj)
     if parsed.get("status") != OperationStatus.SUCCESS.value:
         return out
-    lint_autofix_files = _apply_memory_bank_lint_autofix(root)
+    lint_autofix_files = apply_memory_bank_lint_autofix(root)
     if not lint_autofix_files:
         return out
     files_modified_raw = parsed.get("files_modified", [])

@@ -4,6 +4,11 @@ Handles date format and progress entry format validation.
 """
 
 from datetime import datetime
+from pathlib import Path
+
+from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import uses_plan_acceptance
+from cortex.tools.plans.entries_content import extract_plan_path_from_bullet
 
 
 def validate_date_str(date_str: str) -> str | None:
@@ -46,3 +51,19 @@ def validate_progress_entry_text(entry_text: str) -> str | None:
                 "Use '**Title (date)** - COMPLETE. Summary...' so the title segment is closed."
             )
     return None
+
+
+def require_linked_plan_completion(root: Path, roadmap: str, line: int) -> None:
+    """Require the atomic file path when a roadmap row references a versioned plan."""
+    lines = roadmap.splitlines()
+    if not 0 < line <= len(lines):
+        raise ValueError("Completion roadmap preimage is missing the selected row")
+    reference = extract_plan_path_from_bullet(lines[line - 1])
+    if reference is None:
+        return
+    target = root / reference
+    plans = get_cortex_path(root, CortexResourceType.PLANS)
+    if not target.resolve().is_relative_to(plans.resolve()):
+        return
+    if target.is_file() and uses_plan_acceptance(target.read_text(encoding="utf-8")):
+        raise ValueError("Versioned plan completion requires plan_file_name")

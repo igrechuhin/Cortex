@@ -232,7 +232,8 @@ class TestCreatePlanIntegration:
         assert plan_path.parent == plans_dir
         assert plan_path.name == "test-plan-integration.md"
         written = plan_path.read_text(encoding="utf-8")
-        assert written.startswith(content.rstrip())
+        assert content.rstrip() in written
+        assert "acceptance: 1\n" in written
         assert "## Change History" in written
 
     @pytest.mark.asyncio
@@ -261,7 +262,8 @@ class TestCreatePlanIntegration:
         plan_path = Path(result.file_path)
         assert "phase-60-structured-plan-tools" in plan_path.name
         written = plan_path.read_text(encoding="utf-8")
-        assert written.startswith(content.rstrip())
+        assert content.rstrip() in written
+        assert "acceptance: 1\n" in written
         assert "## Change History" in written
 
     @pytest.mark.asyncio
@@ -527,7 +529,7 @@ class TestCreatePlanThenRegisterIntegration:
         plan_file = plans_dir / f"{slug}.md"
         assert plan_file.exists()
         written = plan_file.read_text(encoding="utf-8")
-        assert written.startswith(content.rstrip())
+        assert content.rstrip() in written
         assert "## Change History" in written
         roadmap_content = roadmap_path.read_text(encoding="utf-8")
         assert f"- **{title}** - PENDING - {description}" in roadmap_content

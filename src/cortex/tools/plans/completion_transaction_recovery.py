@@ -13,6 +13,7 @@ from cortex.core.exceptions import (
 from cortex.core.file_system import FileSystemManager
 from cortex.core.models import PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import acceptance_error
 from cortex.tools.plans.completion_content import find_roadmap_bullet_line
 from cortex.tools.plans.completion_io import (
     remove_owned_exact_text,
@@ -38,6 +39,7 @@ from cortex.tools.plans.completion_transaction_models import (
     ReversibleArchiveRequest,
     uses_exact_transaction_bytes,
 )
+from cortex.tools.plans.completion_validation import require_linked_plan_completion
 from cortex.tools.plans.register_artifact_graph import replace_plan_frontmatter_status
 
 
@@ -136,7 +138,7 @@ async def rollback_completion(
 
 
 def completed_state_present(
-    project_root: Path, record: CompletionOperationRecord
+    project_root: Path, record: CompletionOperationRecord, operations_root: Path
 ) -> bool:
     """Verify semantic completion while allowing unrelated later file edits."""
     request = record.request
@@ -151,6 +153,7 @@ def completed_state_present(
     if not _completion_entries_present(project_root, request):
         return False
     if record.archive_destination is None:
+        _validate_roadmap_only_completion(project_root, operations_root, record)
         return True
     resolved = resolve_archive_paths(project_root, record)
     assert resolved is not None
@@ -158,7 +161,22 @@ def completed_state_present(
     if not destination.is_file() or source.exists():
         return False
     content = destination.read_text(encoding="utf-8")
-    return replace_plan_frontmatter_status(content, PlanStatus.DONE) == content
+    return (
+        replace_plan_frontmatter_status(content, PlanStatus.DONE) == content
+        and acceptance_error(content, complete=True) is None
+    )
+
+
+def _validate_roadmap_only_completion(
+    root: Path, operations_root: Path, record: CompletionOperationRecord
+) -> None:
+    line = record.roadmap_line_removed
+    if line is not None:
+        roadmap = next(
+            item for item in record.files if item.key == CompletionFileKey.ROADMAP
+        )
+        original = read_payload(operations_root, roadmap.before_payload)
+        require_linked_plan_completion(root, original, line)
 
 
 def _completion_entries_present(project_root: Path, request: CompletionRequest) -> bool:

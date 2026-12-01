@@ -20,15 +20,32 @@ import pytest
 
 from cortex.core.execution_env import LocalExecutionEnvironment
 from cortex.core.models import ModelDict
+from cortex.core.plan_acceptance import acceptance_error
 from cortex.tools.execution import pre_commit_fix_worker as worker
 from cortex.tools.execution.pre_commit_fix_quality import (
     FixQualityResult,
+    apply_memory_bank_lint_autofix,
     parse_fix_envelope,
 )
 
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
+
+
+def test_missing_plan_stub_waits_for_acceptance(tmp_path: Path) -> None:
+    target = tmp_path / ".cortex/plans/missing-plan.md"
+    with patch(
+        "cortex.tools.execution.pre_commit_fix_quality._extract_missing_plan_paths_from_findings",
+        return_value=[target],
+    ):
+        changed = apply_memory_bank_lint_autofix(tmp_path)
+
+    assert changed == [".cortex/plans/missing-plan.md"]
+    content = target.read_text(encoding="utf-8")
+    assert "status: PENDING" in content
+    assert "acceptance_baseline: pending" in content
+    assert acceptance_error(content)
 
 
 def _completed_envelope(
@@ -165,7 +182,7 @@ def test_finalization_preserves_stats_issues_and_tracked_delta(tmp_path: Path) -
         patch(
             f"{module}._run_synapse_formatter_autofix", return_value="formatter failed"
         ),
-        patch(f"{module}._apply_memory_bank_lint_autofix", return_value=["roadmap.md"]),
+        patch(f"{module}.apply_memory_bank_lint_autofix", return_value=["roadmap.md"]),
         patch(f"{module}.collect_git_diff_text", return_value=""),
     ):
         result = finalize_autofix_result(tmp_path, envelope, {"dirty.py"})
@@ -233,7 +250,7 @@ def test_worker_publishes_completion_only_after_all_mutations(tmp_path: Path) ->
         patch.object(worker, "_run_fix_checks", return_value={"results": {}}),
         patch(f"{module}._run_synapse_formatter_autofix", return_value=None),
         patch(f"{module}.get_tracked_git_changes", return_value=set()),
-        patch(f"{module}._apply_memory_bank_lint_autofix", side_effect=mutate),
+        patch(f"{module}.apply_memory_bank_lint_autofix", side_effect=mutate),
         patch(f"{module}.collect_git_diff_text", return_value=""),
     ):
         worker.main()

@@ -83,7 +83,9 @@ async def _create_plan(slug: str, dependencies: list[str]) -> None:
     content = (
         f"---\ntitle: {slug}\nstatus: PENDING\n"
         f"depends_on: {json.dumps(dependencies)}\n---\n\n# {slug}\n\n"
-        "## Goal\n\nVerify public completion.\n"
+        "## Goal\n\nVerify public completion.\n\n## Success Criteria\n\n"
+        "- [required] dependency | Check dependency before completion | Query graph | "
+        "Dependent is blocked.\n"
     )
     result = await call_public_tool(
         "plan", operation="create", title=slug, slug=slug, content=content
@@ -99,6 +101,29 @@ async def _create_plan(slug: str, dependencies: list[str]) -> None:
     assert registered["status"] == "success", registered
 
 
+async def _record_dependency_evidence() -> None:
+    plan = await call_public_tool("plan", operation="get", slug="foundation")
+    result = await call_public_tool(
+        "plan",
+        operation="enrich",
+        slug="foundation",
+        content=json.dumps(
+            {
+                "expected_sha256": plan["content_sha256"],
+                "results": [
+                    {
+                        "criterion_id": "dependency",
+                        "outcome": "pass",
+                        "actual": "Dependent is blocked.",
+                        "evidence": "[graph check](#success-criteria)",
+                    }
+                ],
+            }
+        ),
+    )
+    assert result["status"] == "success", result
+
+
 async def test_plan_completion_archives_and_unblocks_dependency(
     public_project: Path,
 ) -> None:
@@ -107,6 +132,7 @@ async def test_plan_completion_archives_and_unblocks_dependency(
     await _create_plan("dependent", ["foundation"])
     before = await call_public_tool("plan", operation="graph")
     assert "dependent" in cast(dict[str, object], before["blocked"])
+    await _record_dependency_evidence()
 
     # Act: no fixture-side status rewrite or direct completion helper.
     completed = await call_public_tool(

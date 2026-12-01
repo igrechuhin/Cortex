@@ -85,6 +85,9 @@ class GetPlanResult(BaseModel):
     content: str | None = Field(
         None, description="Full plan content when response_format='content'"
     )
+    content_sha256: str | None = Field(
+        default=None, description="SHA-256 of exact plan bytes"
+    )
     title: str | None = Field(None, description="First # heading (metadata)")
     plan_status: str | None = Field(
         None,

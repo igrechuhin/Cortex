@@ -6,9 +6,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from cortex.core.context_logging import MCPContext, log_client
-from cortex.core.models import PlanSectionStatus
+from cortex.core.models import PlanSectionStatus, PlanStatus
+from cortex.core.plan_acceptance import acceptance_error, initialize_plan_acceptance
 from cortex.core.plan_frontmatter_normalize import normalize_plan_frontmatter
 from cortex.core.plan_identity import is_reversibly_archived
+from cortex.core.plan_metadata import resolve_plan_status_token
 from cortex.core.project_root_resolver import resolve_project_root_async
 from cortex.tools.plans.crud_helpers import get_plan_directory
 from cortex.tools.plans.step_draft_core import (
@@ -339,12 +341,22 @@ async def finalize_write_disk(
     draft_path: Path,
     parsed: ParsedStepDraft,
     slug: str,
+    status: str,
 ) -> Path:
     final_path = final_plan_path(root, slug)
     if is_reversibly_archived(final_path.parent, final_path.stem):
         raise ValueError("An archived plan with this slug must be restored")
-    text = render_published_plan(parsed.frontmatter, parsed.bodies)
-    _ = final_path.write_text(normalize_plan_frontmatter(text), encoding="utf-8")
+    text = initialize_plan_acceptance(
+        render_published_plan(parsed.frontmatter, parsed.bodies)
+    )
+    target = resolve_plan_status_token(status)
+    if target in {PlanStatus.DONE, PlanStatus.CANCELLED}:
+        raise ValueError("New plans cannot publish a terminal status")
+    if target in {PlanStatus.READY, PlanStatus.IN_PROGRESS}:
+        if error := acceptance_error(text):
+            raise ValueError(error)
+    with final_path.open("x", encoding="utf-8") as file:
+        _ = file.write(normalize_plan_frontmatter(text))
     draft_path.unlink(missing_ok=False)
     return final_path
 
@@ -444,8 +456,8 @@ async def finalize_run(
     ctx: MCPContext | None,
 ) -> str:
     try:
-        final_path = await finalize_write_disk(root, draft_path, parsed, slug)
-    except ValueError as exc:
+        final_path = await finalize_write_disk(root, draft_path, parsed, slug, status)
+    except (FileExistsError, ValueError) as exc:
         return finalize_error(str(exc), "Plan publication rejected")
     # AI: Step mode registers the plan here, so the advisory gate runs at finalize —
     # after the file is published, so a collision can never block publication.

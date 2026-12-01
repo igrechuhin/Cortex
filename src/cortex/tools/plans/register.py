@@ -25,6 +25,7 @@ from cortex.core.plan_utils import (
 from cortex.core.project_root_resolver import resolve_project_root_async
 from cortex.memory.wal import WalOperation
 from cortex.tools.models_base import ToolResultStatus
+from cortex.tools.plans.entries_content import extract_plan_path_from_bullet
 from cortex.tools.plans.entries_io import (
     read_roadmap_file,
     write_roadmap_file_locked,
@@ -368,9 +369,12 @@ async def _register_preflight_graph_checks(
     root: Path,
     plan_file_name: str | None,
     plan_relative_path: str | None,
+    description: str,
     ctx: MCPContext | None,
 ) -> tuple[str | None, Path | None, int | None, int | None]:
     """Task-graph validation plus artifact-graph rules; returns error JSON or plan path."""
+    if not (plan_relative_path or plan_file_name):
+        plan_relative_path = _registration_description_reference(root, description)
     ge, pc, sc = _validate_plan_task_graph_before_register(
         root, plan_file_name, plan_relative_path
     )
@@ -397,7 +401,7 @@ async def _register_after_section_ok(
 ) -> str:
     """Run task-graph validation then persist roadmap entry."""
     err, plan_path, pc, sc = await _register_preflight_graph_checks(
-        root, plan_file_name, plan_relative_path, ctx
+        root, plan_file_name, plan_relative_path, description, ctx
     )
     if err is not None:
         return err
@@ -416,6 +420,14 @@ async def _register_after_section_ok(
             resolved_plan_path=plan_path,
         )
     )
+
+
+def _registration_description_reference(root: Path, description: str) -> str | None:
+    reference = extract_plan_path_from_bullet(description)
+    if reference is None:
+        return None
+    plans = get_cortex_path(root, CortexResourceType.PLANS).resolve()
+    return reference if (root / reference).resolve().is_relative_to(plans) else None
 
 
 async def _validate_and_execute_register(

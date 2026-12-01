@@ -9,6 +9,7 @@ from cortex.core.artifact_graph import read_plan_status_from_content
 from cortex.core.constants import MemoryBankFile
 from cortex.core.models import PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import acceptance_error
 from cortex.core.plan_metadata import has_cancelled_plan_status
 from cortex.core.security import InputValidator
 from cortex.tools.plans.completion_content import (
@@ -39,6 +40,7 @@ from cortex.tools.plans.completion_transaction_models import (
     PreparedCompletionFile,
     ReversibleArchiveRequest,
 )
+from cortex.tools.plans.completion_validation import require_linked_plan_completion
 from cortex.tools.plans.entries_content import extract_plan_path_from_bullet
 from cortex.tools.plans.register_artifact_graph import replace_plan_frontmatter_status
 
@@ -79,7 +81,7 @@ def normalized_request(
     )
 
 
-def _roadmap_line(content: str, request: CompletionRequest) -> int:
+def _roadmap_line(root: Path, content: str, request: CompletionRequest) -> int:
     candidates = [
         (index, line)
         for index, line in enumerate(content.splitlines(), start=1)
@@ -95,6 +97,8 @@ def _roadmap_line(content: str, request: CompletionRequest) -> int:
     refs = re.findall(r"(?:\.cortex/)?plans/([^`\s|]+\.md)", line)
     if request.plan_file_name and refs and request.plan_file_name not in refs:
         raise ValueError("Roadmap plan reference does not match plan_file_name")
+    if request.plan_file_name is None:
+        require_linked_plan_completion(root, content, line_number)
     return line_number
 
 
@@ -223,6 +227,8 @@ def _append_plan_record(
     )
     if has_cancelled_plan_status(plan_before):
         raise ValueError("Cancelled plans cannot be completed")
+    if error := acceptance_error(plan_before, complete=True):
+        raise ValueError(error)
     _validate_plan_identity(plan_before, request)
     assert destination is not None
     if destination.exists():
@@ -251,7 +257,7 @@ def _append_memory_records(
     active = mem / MemoryBankFile.ACTIVE_CONTEXT
     roadmap_before = read_required_text(roadmap, mem)
     active_before = read_required_text(active, mem)
-    line = _roadmap_line(roadmap_before, request)
+    line = _roadmap_line(project_root, roadmap_before, request)
     active_after, active_line = _active_after(active_before, request)
     files.append(
         _prepared_file(

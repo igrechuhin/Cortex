@@ -39,6 +39,7 @@ class PlanGraphResult(StrictBaseModel):
     ready: list[str] = Field(default_factory=_empty_str_list)
     blocked: dict[str, list[str]] = Field(default_factory=dict)
     operator_holds: dict[str, str] = Field(default_factory=dict)
+    acceptance_refusals: dict[str, str] = Field(default_factory=dict)
     do_candidates: list[str] = Field(default_factory=list)
     in_progress: list[str] = Field(default_factory=_empty_str_list)
     done: list[str] = Field(default_factory=_empty_str_list)
@@ -67,6 +68,7 @@ def _slugs_with_status(
         if node.status_recognized
         and node.status == wanted
         and node.archive_category is None
+        and (wanted == PlanStatus.CANCELLED or node.acceptance_refusal is None)
         and (not active_only or not node.archived)
     )
 
@@ -124,6 +126,15 @@ def _operator_holds(graph: ArtifactGraph) -> dict[str, str]:
         slug: hold
         for slug in graph.blocked
         if (hold := graph.nodes[slug].operator_hold)
+    }
+
+
+def _acceptance_refusals(graph: ArtifactGraph) -> dict[str, str]:
+    return {
+        slug: node.acceptance_refusal
+        for slug, node in graph.nodes.items()
+        if node.acceptance_refusal
+        and (not node.archived or node.status == PlanStatus.DONE)
     }
 
 
@@ -185,6 +196,7 @@ async def plan_graph_json(
         ready=list(graph.ready),
         blocked=_blocked_by_map(graph),
         operator_holds=_operator_holds(graph),
+        acceptance_refusals=_acceptance_refusals(graph),
         do_candidates=_ordered_do_candidates(root, plans_dir, graph, skipped),
         in_progress=_slugs_with_status(graph, PlanStatus.IN_PROGRESS, active_only=True),
         done=_slugs_with_status(graph, PlanStatus.DONE, active_only=False),

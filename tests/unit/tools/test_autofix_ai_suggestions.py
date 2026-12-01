@@ -96,7 +96,7 @@ def test_worker_finalization_merges_suggestions_from_diff(
     with (
         patch(f"{_MOD}.get_tracked_git_changes", return_value=set()),
         patch(f"{_MOD}._run_synapse_formatter_autofix", return_value=None),
-        patch(f"{_MOD}._apply_memory_bank_lint_autofix", return_value=[]),
+        patch(f"{_MOD}.apply_memory_bank_lint_autofix", return_value=[]),
     ):
         data = finalize_autofix_result(tmp_path, envelope, set())
     assert data["status"] == "success"

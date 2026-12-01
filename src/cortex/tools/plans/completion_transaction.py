@@ -224,7 +224,7 @@ async def _handle_existing_record(
             existing.operation_id,
         )
     if existing.phase == CompletionPhase.COMPLETED:
-        return _completed_retry_result(project_root, existing)
+        return _completed_retry_result(project_root, operations_root, existing)
     return await _recover_nonterminal_record(
         project_root, operations_root, manager, path, existing
     )
@@ -257,9 +257,9 @@ async def _recover_nonterminal_record(
 
 
 def _completed_retry_result(
-    project_root: Path, existing: CompletionOperationRecord
+    project_root: Path, operations_root: Path, existing: CompletionOperationRecord
 ) -> CompletePlanResult:
-    if completed_state_present(project_root, existing):
+    if completed_state_present(project_root, existing, operations_root):
         return _success_result(project_root, existing, True)
     return _result_error(
         "Completed operation state conflicts with current files",
@@ -386,6 +386,7 @@ async def run_completion_transaction(
             if (
                 after_completion is not None
                 and result.status == OperationStatus.SUCCESS
+                and not result.idempotent_replay
             ):
                 await after_completion(result, completed_slug)
             return result

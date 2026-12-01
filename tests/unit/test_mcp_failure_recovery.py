@@ -19,6 +19,7 @@ from cortex.core.mcp_failure_recovery import (
     generate_user_notification,
 )
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import acceptance_error
 
 
 @pytest.fixture
@@ -89,6 +90,9 @@ class TestCreateInvestigationPlan:
         content = plan_path.read_text(encoding="utf-8")
         assert "## Goal" in content
         assert "## Context" in content
+        assert "acceptance: 1" in content
+        assert acceptance_error(content) is None
+        assert "[required] tool-recovery" in content
         assert "tool" in content
         assert "step" in content
         assert "ConnectionError" in content

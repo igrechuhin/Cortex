@@ -2,11 +2,13 @@
 Helpers for plan CRUD: slug sanitization, path resolution, content extraction.
 """
 
+import hashlib
 import logging
 import re
 from pathlib import Path
 
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import uses_plan_acceptance
 from cortex.core.plan_archive_category import reversible_archive_category
 from cortex.core.plan_frontmatter_normalize import normalize_plan_frontmatter
 from cortex.core.plan_identity import (
@@ -114,7 +116,13 @@ def create_plan_file(
     plan_file = plans_dir / f"{final_slug}.md"
 
     try:
-        _ = plan_file.write_text(normalize_plan_frontmatter(content), encoding="utf-8")
+        if uses_plan_acceptance(content):
+            with plan_file.open("x", encoding="utf-8") as file:
+                _ = file.write(normalize_plan_frontmatter(content))
+        else:
+            _ = plan_file.write_text(
+                normalize_plan_frontmatter(content), encoding="utf-8"
+            )
         return (plan_file, None)
     except Exception as e:
         return (None, f"Failed to write plan file: {str(e)}")
@@ -201,7 +209,7 @@ def list_plans_impl(root: Path, include_archive: bool) -> ListPlansResult:
 def get_plan_read_content(path: Path) -> tuple[str | None, str | None]:
     """Read plan file content. Returns (content, error_message)."""
     try:
-        return (path.read_text(encoding="utf-8"), None)
+        return (path.read_bytes().decode("utf-8"), None)
     except Exception as e:
         return (None, str(e))
 
@@ -263,6 +271,7 @@ def get_plan_result_success(
     plan_status: str | None,
     message: str,
     *,
+    content_sha256: str | None = None,
     relative_path: str | None = None,
     change_count: int = 0,
     latest_delta: str | None = None,
@@ -274,6 +283,7 @@ def get_plan_result_success(
         status="success",
         slug=slug,
         content=content,
+        content_sha256=content_sha256,
         title=title,
         plan_status=plan_status,
         relative_path=relative_path,
@@ -314,6 +324,7 @@ def build_plan_result_from_text(
             else f"Plan '{slug}' metadata"
         ),
         relative_path=relative_path,
+        content_sha256=hashlib.sha256(raw.encode()).hexdigest(),
         change_count=chg_count,
         latest_delta=latest_d,
         task_graph=task_graph,

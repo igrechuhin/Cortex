@@ -291,6 +291,39 @@ final Markdown check still run; the final check can catch Markdown changes
 made during testing. Selected-test runs, repair tools and other languages
 retain their ordinary ordering.
 
+### Descriptive names in quality gates
+
+The detached source quality gate runs `descriptive_names` before language
+checks. Ordered Commit checks names in the staged candidate. The regular
+gate used by Do checks the working files, including nonignored untracked
+files. Both compare with HEAD to preserve existing names, including names
+carried across file moves.
+
+The check covers changed filenames and simple Swift and Python declarations.
+It recognizes explicit numeric tracking prefixes such as `Plan12`,
+`task_12`, `Sprint12`, and the observed zero-padded `TW05` form. The Do
+review gate checks the meaning of every new or renamed identifier and file
+across languages.
+
+When a recognized prefix belongs to an external contract or an established
+domain designation, add an exact exception in
+`.cortex/config/descriptive-names.json`. The file contains a JSON array.
+Each entry specifies the project-relative path, the exact identifier or
+filename including its extension, and the source that governs the spelling.
+
+```json
+[
+  {
+    "path": "Sources/VendorAdapter.swift",
+    "name": "Task12",
+    "source": "Vendor scheduling schema, Task12 message"
+  }
+]
+```
+
+Stage the exception alongside the affected name for a Commit check. Review
+the cited source to verify whether it requires the spelling.
+
 ### CI parity guarantee (`run_quality_gate` vs `quality.yml`)
 
 **Goal:** If the GitHub Actions **Code Quality** workflow would fail on a change, `run_quality_gate()` should fail locally first for the same categories of issues, so dirty commits are less likely to reach the remote.
@@ -1178,6 +1211,59 @@ await create_plan(operation="get", slug="phase-60-feature", response_format="met
 await create_plan(operation="list", source="canonical", include_archive=True)
 await create_plan(operation="get", slug="approved-result", source="canonical")
 ```
+
+### Plan acceptance criteria
+
+New plans carry `acceptance: 1` in either creation mode and when Cortex generates
+a plan itself. Put checks under `## Success Criteria`, or under `## Verification`
+in staged plans. One row is enough when the plan has one mandatory check.
+
+```markdown
+- [required] coverage | Meet the coverage requirement | Read the coverage report | >= 95%
+- [recommended] stretch-coverage | Increase coverage further | Read the coverage report | >= 99%
+```
+
+A row has a unique lowercase ID, requirement, method, and expected result.
+For numeric checks, use `>=`, `<=`, `==`, `>`, or `<` with a decimal and an
+optional percent sign. A result uses the same unit. Cortex checks the record
+structure and compares structured values. Reviewers assess whether the cited
+evidence establishes nonnumeric expectations. Required criteria apply alongside
+the project gate. Recommended results are advisory.
+
+Plans with incomplete definitions can remain PENDING. Publication seals complete
+definitions. Registration can seal subsequently completed draft definitions.
+`plan(operation="graph")` explains readiness refusals in `acceptance_refusals`.
+A valid plan with a failed result remains eligible for the existing owner to fix
+and retry.
+
+Use `plan(operation="get", slug="example")` to read `content_sha256`, then
+`plan(operation="enrich", slug="example", content=...)` with this JSON structure.
+
+```json
+{
+  "expected_sha256": "<content_sha256 from plan get>",
+  "results": [
+    {
+      "criterion_id": "coverage",
+      "outcome": "pass",
+      "actual": "95%",
+      "evidence": "[coverage report](coverage-report.md)"
+    }
+  ]
+}
+```
+
+Use `outcome: fail` to record a failing check. `plan(operation="complete")`
+requires the exact `plan_file_name` and a passing result and evidence link for
+each required criterion. Bulk completion archives and archived-status repairs
+apply the same checks. Existing plans without acceptance metadata keep their
+original lifecycle.
+
+To revise definitions, use the same `enrich` operation with `expected_sha256`,
+`criteria` containing new definition rows, and a nonempty `reason`. Set
+`replace_draft: true` to replace unsealed draft rows. A sealed plan permits
+additions and keeps earlier definitions binding. The existing Change History
+records the definitions touched by the revision and the reason.
 
 ### Canonical cross-worktree reads
 

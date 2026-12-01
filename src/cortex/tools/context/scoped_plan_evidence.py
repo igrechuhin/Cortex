@@ -8,6 +8,7 @@ from pathlib import Path
 from cortex.core.artifact_graph import read_plan_dependencies_from_content
 from cortex.core.models._enums import PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import acceptance_error
 from cortex.core.plan_identity import PlanIdentityIndex, build_plan_identity_index
 from cortex.core.plan_metadata import (
     PlanStatusMetadata,
@@ -117,12 +118,7 @@ def _visit_plan(
     for dependency in read_plan_dependencies_from_content(text):
         _visit_plan(snapshot, index, dependency, visiting, visited)
     visiting.remove(slug)
-    status = read_plan_status_metadata(text)
-    if (
-        slug != snapshot.scope.removeprefix("plan:")
-        and status.recognized
-        and status.status == PlanStatus.DONE
-    ):
+    if slug != snapshot.scope.removeprefix("plan:") and _verified_completion(text):
         snapshot.upstream.append(slug)
 
 
@@ -138,15 +134,12 @@ def capture_plan_evidence(snapshot: ScopedSnapshot) -> None:
     metadata = read_plan_status_metadata(text)
     state = _status_evidence_state(metadata)
     snapshot.task.evidence("status", metadata.raw_token, [f"plan:{slug}"], state)
-    for dependency in read_plan_dependencies_from_content(text):
-        status = read_plan_status_metadata(snapshot.plans.get(dependency, ""))
-        snapshot.task.dependency(
-            dependency,
-            f"plan:{dependency}",
-            status.raw_token,
-            status.recognized and status.status == PlanStatus.DONE,
-        )
+    _capture_plan_dependencies(snapshot, text)
     blocked = any(not dep.satisfied for dep in snapshot.task.dependencies)
+    refusal = acceptance_error(text, complete=metadata.status == PlanStatus.DONE)
+    if refusal and metadata.status != PlanStatus.CANCELLED:
+        snapshot.issue("acceptance_refused", [f"plan:{slug}"], refusal)
+        blocked = True
     snapshot.task.readiness = (
         ScopedReadiness.BLOCKED if blocked else ScopedReadiness.READY
     )
@@ -154,6 +147,27 @@ def capture_plan_evidence(snapshot: ScopedSnapshot) -> None:
         snapshot.task.readiness = (
             ScopedReadiness.UNKNOWN if not blocked else ScopedReadiness.BLOCKED
         )
+
+
+def _capture_plan_dependencies(snapshot: ScopedSnapshot, text: str) -> None:
+    for dependency in read_plan_dependencies_from_content(text):
+        dependency_text = snapshot.plans.get(dependency, "")
+        status = read_plan_status_metadata(dependency_text)
+        snapshot.task.dependency(
+            dependency,
+            f"plan:{dependency}",
+            status.raw_token,
+            _verified_completion(dependency_text),
+        )
+
+
+def _verified_completion(text: str) -> bool:
+    status = read_plan_status_metadata(text)
+    return (
+        status.recognized
+        and status.status == PlanStatus.DONE
+        and acceptance_error(text, complete=True) is None
+    )
 
 
 def plan_membership_unchanged(snapshot: ScopedSnapshot) -> bool:

@@ -10,8 +10,10 @@ import re
 from pathlib import Path
 
 from cortex.core.constants import MemoryBankFile
-from cortex.core.models import OperationStatus
+from cortex.core.models import OperationStatus, PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import acceptance_error, uses_plan_acceptance
+from cortex.core.plan_metadata import read_plan_status_metadata
 from cortex.memory.wal import WalOperation
 from cortex.tools.plans.entries_content import (
     extract_plan_path_from_bullet,
@@ -38,6 +40,13 @@ def _is_plan_marked_complete(plan_path: Path) -> bool:
         text = plan_path.read_text(encoding="utf-8")
     except OSError:
         return False
+    if uses_plan_acceptance(text):
+        metadata = read_plan_status_metadata(text)
+        return (
+            metadata.recognized
+            and metadata.status == PlanStatus.DONE
+            and acceptance_error(text, complete=True) is None
+        )
     status_match = re.search(
         r"^\*\*Status:\*\*\s*(.+)$", text, flags=re.IGNORECASE | re.MULTILINE
     )

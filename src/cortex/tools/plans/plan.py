@@ -278,35 +278,13 @@ async def _plan_dispatch_register(
 async def _plan_handle_archive_completed(ctx: MCPContext | None) -> str:
     """Scan .cortex/plans/ for status: COMPLETE and archive each one."""
     import json
-    import re
-
-    from cortex.core.path_resolver import CortexResourceType, get_cortex_path
-    from cortex.core.plan_metadata import has_cancelled_plan_status
-    from cortex.core.usage_context import get_or_resolve_project_root
-    from cortex.tools.plans.completion_archive import archive_plan_file
-    from cortex.tools.plans.completion_transaction_io import completion_lock
-
-    root_str = await get_or_resolve_project_root(ctx)
     from pathlib import Path
 
-    root = Path(root_str)
-    plans_dir = get_cortex_path(root, CortexResourceType.PLANS)
-    archived: list[str] = []
-    errors: list[str] = []
-    async with completion_lock(root):
-        for plan_path in sorted(plans_dir.glob("*.md")):
-            try:
-                content = plan_path.read_text(encoding="utf-8")
-            except (OSError, UnicodeError):
-                continue
-            if has_cancelled_plan_status(content):
-                continue
-            if re.search(r'status:\s*["\']?COMPLETE', content[:500], re.IGNORECASE):
-                dest, err = archive_plan_file(root, plan_path.name)
-                if err:
-                    errors.append(f"{plan_path.name}: {err}")
-                elif dest:
-                    archived.append(plan_path.name)
+    from cortex.core.usage_context import get_or_resolve_project_root
+    from cortex.tools.plans.completion_archive import archive_completed_plans
+
+    root = Path(await get_or_resolve_project_root(ctx))
+    archived, errors = await archive_completed_plans(root)
     return json.dumps(
         {"status": "ok", "archived": archived, "errors": errors, "count": len(archived)}
     )
@@ -363,7 +341,12 @@ async def _append_plan_complete_log(
     )
 
     result_obj = parse_json_object(result_str)
-    if result_obj and result_obj.get("status") == "success" and plan_title:
+    if (
+        result_obj
+        and result_obj.get("status") == "success"
+        and not result_obj.get("idempotent_replay")
+        and plan_title
+    ):
         await append_log_entry_best_effort(
             operation_type=OperationsLogType.PLAN,
             title=f"Completed plan: {plan_title.strip()}",
@@ -582,6 +565,10 @@ async def _handle_register_or_enrich(
             ctx,
         )
     if request.operation == PlanToolOperation.ENRICH:
+        if request.content is not None:
+            from cortex.tools.plans.acceptance_updates import update_plan_acceptance
+
+            return await update_plan_acceptance(request.slug, request.content, ctx)
         return await _plan_handle_enrich(
             request.slug,
             request.plan_file_name,
@@ -674,6 +661,10 @@ async def plan(
     ``include_archive=true``, and ``status=\"DONE\"``.
     ``graph`` returns ordered ``do_candidates``. Pass ``content`` as a JSON
     map from skipped slug to reason to exclude plans from this selection only.
+    ``enrich`` with an exact active slug and ``content`` JSON writes acceptance
+    results or prospectively adds criteria with a reason. Use ``expected_sha256``
+    from ``get`` and either ``results`` (criterion_id, outcome, actual, evidence)
+    or ``criteria`` (definition rows) and ``reason``.
     EXAMPLES: plan(operation=\"graph\"); plan(operation=\"repair_status\",
     slug=\"legacy\", include_archive=True, status=\"DONE\").
     ``set_execution`` requires an exact root active slug and content JSON with

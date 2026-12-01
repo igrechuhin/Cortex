@@ -12,6 +12,7 @@ from cortex.core.constants import MCP_TOOL_TIMEOUT_MEDIUM
 from cortex.core.context_logging import MCPContext, log_client
 from cortex.core.mcp_stability import ensure_usage_context, mcp_tool_wrapper
 from cortex.core.models import PlanningMode, PlanReadSource
+from cortex.core.plan_acceptance import initialize_plan_acceptance
 from cortex.core.plan_change_history import ensure_change_history_section
 from cortex.core.plan_utils import (
     apply_clarifications_summary_to_plan,
@@ -194,6 +195,10 @@ async def _create_fast_forward_branch(
         root, inputs.content, inputs.explore_log_path, inputs.shape_log_path
     )
     await _log_clarification_marker_count(ctx, n_clarifications)
+    try:
+        final_content = initialize_plan_acceptance(final_content)
+    except ValueError as exc:
+        return await _handle_plan_result(None, str(exc), ctx)
     plan_path, error = create_plan_file(root, inputs.title, inputs.slug, final_content)
     # AI: Terminology check runs after the file is written so a collision can never
     # prevent the plan from existing — the gate is advisory by design.

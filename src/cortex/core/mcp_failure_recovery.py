@@ -14,6 +14,7 @@ from pathlib import Path
 from cortex.core.constants import MemoryBankFile
 from cortex.core.context_logging import MCPContext, log_client
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import initialize_plan_acceptance
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +54,7 @@ Investigate and fix MCP tool failure that occurred during commit procedure execu
 
 ## Success Criteria
 
-- Root cause identified and fixed
-- Tool works correctly via MCP protocol
-- Commit procedure can proceed, no regressions
+- [required] tool-recovery | Resolve the root cause and restore the MCP tool | Re-run the failed MCP step and its regression tests | The original failure is absent, the tests pass, and the commit procedure can proceed.
 
 ## Notes
 
@@ -113,7 +112,9 @@ async def create_investigation_plan(
     safe_tool = re.sub(r"[^a-zA-Z0-9_-]+", "-", base_name).strip("-") or "tool"
     plan_filename = f"phase-investigate-{safe_tool}-failure-{timestamp}.md"
     plan_path = plans_dir / plan_filename
-    plan_content = generate_plan_content(tool_name, error, step_name)
+    plan_content = initialize_plan_acceptance(
+        generate_plan_content(tool_name, error, step_name)
+    )
     plan_path.parent.mkdir(parents=True, exist_ok=True)
     _ = plan_path.write_text(plan_content, encoding="utf-8")
     rel = (

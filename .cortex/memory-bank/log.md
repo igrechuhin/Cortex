@@ -1,37 +1,5 @@
 # Cortex Operations Log
 
-## [2026-09-08T19:26] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T19:26] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T19:26] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T19:28] plan | Created plan: Smoke Test Plan
-
-## [2026-09-08T19:28] plan | Created plan: Demo Plan
-
-## [2026-09-08T19:28] plan | Created plan: Demo Plan ·2
-
-## [2026-09-08T19:28] plan | Created plan: Demo Plan ·3
-
-## [2026-09-08T19:28] plan | Created plan: Mini
-
-## [2026-09-08T19:28] plan | Created plan: Mini ·2
-
-## [2026-09-08T19:28] plan | Created plan: Mini ·3
-
-## [2026-09-08T19:28] plan | Created plan: Demo Plan ·4
-
-## [2026-09-08T19:28] plan | Created plan: Mini ·4
-
-## [2026-09-08T19:28] plan | Created plan: Demo Plan ·5
-
-## [2026-09-08T19:28] plan | Created plan: Demo Plan ·6
-
-## [2026-09-08T19:28] plan | Created plan: Test Plan
-
-## [2026-09-08T19:33] plan | Created plan: Demo Plan
-
 ## [2026-09-08T19:33] plan | Created plan: Demo Plan ·2
 
 ## [2026-09-08T19:33] plan | Created plan: Mini
@@ -2311,3 +2279,43 @@ Added operator-approved Deferred archive and restore using the shared recovery j
 Completed the verified operator-authorized Reference archive and restore lifecycle. The native serial gate passed all 12 checks with 9,088 tests passed, four skipped, zero timeouts, and 91.99% coverage against the unchanged 90% threshold. The 34 approved legacy worktree fixtures were excluded, and the Git guard recorded zero attempts.
 
 ## [2026-11-30T22:36] lint | Quality gate failed
+
+## [2026-12-01T08:32] plan | Created plan: Enforce descriptive names in Cortex quality gates
+
+## [2026-12-01T08:46] lint | Quality gate failed
+
+## [2026-12-01T08:49] lint | Quality gate failed
+
+## [2026-12-01T08:56] lint | Quality gate passed
+
+## [2026-12-01T08:56] plan | Completed plan: Enforce descriptive names in Cortex quality gates
+
+Cortex now requires names that describe their domain role. The shared quality worker rejects recognized tracking prefixes in new Swift or Python declarations and filenames, with exact sourced exceptions for legitimate names. Native Do and staged Commit fixture probes rejected both TW05 examples and the filename. The full M1 gate passed 9,133 tests with four skipped and 92.26% coverage.
+
+## [2026-12-01T09:35] plan | Created plan: Enforce plan acceptance criteria
+
+## [2026-12-01T09:42] lint | Quality gate failed
+
+## [2026-12-01T09:43] lint | Quality gate failed
+
+## [2026-12-01T09:45] lint | Quality gate failed
+
+## [2026-12-01T09:46] plan | Created plan: Enforce plan acceptance criteria
+
+## [2026-12-01T09:47] fix | Autofix completed
+
+status=success; changed_files=None
+
+## [2026-12-01T09:48] lint | Quality gate passed
+
+## [2026-12-01T09:58] lint | Quality gate failed
+
+## [2026-12-01T10:01] lint | Quality gate failed
+
+## [2026-12-01T10:15] plan | Completed plan: Enforce plan acceptance criteria
+
+Versioned Cortex plans require checkable mandatory criteria before readiness and passing results with linked evidence before completion. Native MCP probes verified the 94.4% refusal, 95% retry, alternate completion routes and legacy compatibility. The fresh M1 gate passed 9,158 tests with four skipped and 92.17% coverage.
+
+## [2026-12-01T10:15] plan | Completed plan: Enforce plan acceptance criteria ·2
+
+Versioned Cortex plans require checkable mandatory criteria before readiness and passing results with linked evidence before completion. Native MCP probes verified the 94.4% refusal, 95% retry, alternate completion routes and legacy compatibility. The fresh M1 gate passed 9,158 tests with four skipped and 92.17% coverage.

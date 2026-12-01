@@ -10,6 +10,7 @@ from cortex.core.constants import MemoryBankFile
 from cortex.core.models import PlanStatus
 from cortex.core.operator_plan_holds import read_operator_plan_holds
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import acceptance_error
 from cortex.core.plan_archive_category import ReversibleArchiveCategory
 from cortex.core.plan_identity import build_plan_identity_index
 from cortex.core.plan_metadata import read_frontmatter_fields, read_plan_status_metadata
@@ -226,13 +227,16 @@ def _archive_changes(
     )
 
 
-def _restore_status(paths: ArchivePreimages, original: PlanStatus) -> PlanStatus:
+def _restore_status(
+    paths: ArchivePreimages, original: PlanStatus, restored_plan: str
+) -> PlanStatus:
     archive_node = compute_artifact_graph(paths.active.parent).nodes[paths.active.stem]
     active = archive_node.model_copy(
         update={
             "archived": False,
             "archive_category": None,
             "status": original,
+            "acceptance_refusal": acceptance_error(restored_plan),
             "operator_hold": read_operator_plan_holds().get(str(paths.active)),
         }
     )
@@ -312,7 +316,8 @@ def _restore_changes(
         or event.original_status not in _ACTIVE_STATUSES
     ):
         raise ValueError("Restore does not match the current archived plan history")
-    status = _restore_status(paths, event.original_status)
+    original_plan = _restore_plan(paths, event, event.original_status)
+    status = _restore_status(paths, event.original_status, original_plan)
     plan = _restore_plan(paths, event, status)
     roadmap = _restore_roadmap(paths, event, status)
     restored = _make_event(

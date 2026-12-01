@@ -35,6 +35,10 @@ from cortex.services.framework_adapters.base import (
 )
 from cortex.services.language_detector import LanguageInfo
 from cortex.services.language_quality_router import LanguageQualityRouter
+from cortex.tools.execution.pre_commit_descriptive_names import (
+    DESCRIPTIVE_NAMES_CHECK,
+    check_descriptive_names,
+)
 from cortex.tools.execution.pre_commit_helpers_models import (
     CheckStats,
     PreCommitCheck,
@@ -524,7 +528,49 @@ def _resolve_ordered_adapter(
     return adapter, language.language
 
 
+def _descriptive_names_failure(check: CheckResult) -> dict[str, object]:
+    stats = CheckStats(
+        total_errors=len(check.errors),
+        total_warnings=0,
+        checks_performed=[DESCRIPTIVE_NAMES_CHECK],
+    )
+    result: dict[str, object] = dict(
+        build_pre_commit_response({DESCRIPTIVE_NAMES_CHECK: check}, stats, "unknown")
+    )
+    result.update(
+        first_blocking_check=DESCRIPTIVE_NAMES_CHECK, full_suite_validated=False
+    )
+    return result
+
+
 def _run_worker_checks(
+    args: argparse.Namespace, result_path: Path, quality_gate: bool
+) -> tuple[dict[str, object], dict[str, object] | None]:
+    """Check names before handing off to either worker dispatch path."""
+    ordered = getattr(args, "ordered_gate", None)
+    if ordered in (OrderedGate.MARKDOWN, OrderedGate.DOCS) or not (
+        quality_gate or isinstance(ordered, OrderedGate)
+    ):
+        return _run_worker_checks_after_names(args, result_path, quality_gate)
+
+    check = check_descriptive_names(
+        Path(args.project_root), staged=ordered == OrderedGate.COMMIT
+    )
+    if not check.success:
+        return _descriptive_names_failure(check), None
+
+    result, markdown = _run_worker_checks_after_names(args, result_path, quality_gate)
+    if isinstance(checks := result.get("checks_performed"), list):
+        result["checks_performed"] = [DESCRIPTIVE_NAMES_CHECK, *checks]
+    if isinstance(details := result.get("results"), dict):
+        result["results"] = {
+            DESCRIPTIVE_NAMES_CHECK: check.model_dump(mode="json"),
+            **details,
+        }
+    return result, markdown
+
+
+def _run_worker_checks_after_names(
     args: argparse.Namespace, result_path: Path, quality_gate: bool
 ) -> tuple[dict[str, object], dict[str, object] | None]:
     """Record verified SwiftPM evidence without altering the ordinary gates."""

@@ -1,6 +1,11 @@
 <!-- memory_type: milestone -->
 # Progress Log
 
+## 2026-12-01
+
+- **Enforce descriptive names in Cortex quality gates** - COMPLETE. Cortex now requires names that describe their domain role. The shared quality worker rejects recognized tracking prefixes in new Swift or Python declarations and filenames, with exact sourced exceptions for legitimate names. Native Do and staged Commit fixture probes rejected both TW05 examples and the filename. The full M1 gate passed 9,133 tests with four skipped and 92.26% coverage.
+- **Enforce plan acceptance criteria** - COMPLETE. Versioned Cortex plans require checkable mandatory criteria before readiness and passing results with linked evidence before completion. Native MCP probes verified the 94.4% refusal, 95% retry, alternate completion routes and legacy compatibility. The fresh M1 gate passed 9,158 tests with four skipped and 92.17% coverage.
+
 ## 2026-11-30
 
 - **Restart ordered Cortex Commit checks** - COMPLETE. Both public Commit paths prepare the exact candidate, run cheapest checks first, restart after effective repair, and validate the final tree before a local commit. The shared Markdown gate avoids building and testing. Native quality passed with 9,104 tests, four skipped and 92.20% coverage. Production commit and push were not exercised.

@@ -19,6 +19,10 @@ from cortex.core.exceptions import FileLockTimeoutError
 from cortex.core.file_system import FileSystemManager
 from cortex.core.models import PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import (
+    acceptance_error,
+    seal_new_acceptance_definitions,
+)
 from cortex.core.plan_archive_category import reversible_archive_category
 from cortex.core.plan_identity import is_reversibly_archived
 from cortex.core.plan_metadata import (
@@ -282,23 +286,39 @@ def resolve_registration_status(
         return requested, None
     raw = plan_path.read_bytes().decode("utf-8")
     metadata = _registration_metadata(raw)
+    refusal = acceptance_error(seal_new_acceptance_definitions(raw))
+    if refusal and requested_status in {PlanStatus.READY, PlanStatus.IN_PROGRESS}:
+        raise ValueError(refusal)
     node = _registration_node(root, plan_path)
+    if node is not None and node.acceptance_refusal != refusal:
+        node = node.model_copy(update={"acceptance_refusal": refusal})
+    return _resolve_registration_row(requested, metadata, node, refusal), raw
+
+
+def _resolve_registration_row(
+    requested: str,
+    metadata: PlanStatusMetadata,
+    node: PlanNode | None,
+    refusal: str | None,
+) -> str:
+    requested_status = resolve_plan_status_token(requested)
     effective = node.effective_status if node is not None else PlanStatus.PENDING
     if requested_status == PlanStatus.BLOCKED and effective != PlanStatus.BLOCKED:
         raise ValueError("BLOCKED requires a verified plan hold or unmet dependency")
     if not metadata.recognized and metadata.raw_token is not None:
-        return metadata.raw_token, raw
+        return metadata.raw_token
     if (
         node is not None
         and not node.operator_hold
+        and refusal is None
         and metadata.status in {PlanStatus.IN_PROGRESS, PlanStatus.READY}
     ):
         effective = metadata.status
     if effective in {PlanStatus.IN_PROGRESS, PlanStatus.READY, PlanStatus.BLOCKED}:
         if requested_status == effective:
-            return requested, raw
-        return effective.value.replace("_", " "), raw
-    return requested, raw
+            return requested
+        return effective.value.replace("_", " ")
+    return requested
 
 
 async def sync_plan_frontmatter_status_after_register(
@@ -319,6 +339,7 @@ async def sync_plan_frontmatter_status_after_register(
         updated = expected_content
     else:
         updated = replace_plan_frontmatter_status(expected_content, target)
+    updated = seal_new_acceptance_definitions(updated)
     try:
         await persist_registered_status(root, plan_path, expected_content, updated)
         return None
@@ -331,6 +352,12 @@ async def sync_plan_frontmatter_status_after_register(
 async def persist_registered_status(
     root: Path, plan_path: Path, before: str, updated: str
 ) -> None:
+    if read_plan_status_metadata(updated).status in {
+        PlanStatus.READY,
+        PlanStatus.IN_PROGRESS,
+    }:
+        if error := acceptance_error(updated):
+            raise ValueError(error)
     manager = FileSystemManager(root)
     lock = plan_path.with_suffix(plan_path.suffix + ".lock")
     await manager.acquire_lock(lock)

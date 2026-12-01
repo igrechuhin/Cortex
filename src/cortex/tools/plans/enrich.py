@@ -6,8 +6,18 @@ from pathlib import Path
 
 from cortex.core.constants import MCP_TOOL_TIMEOUT_MEDIUM
 from cortex.core.context_logging import MCPContext, log_client
+from cortex.core.exceptions import (
+    FileConflictError,
+    FileLockTimeoutError,
+    GitConflictError,
+)
+from cortex.core.file_system import FileSystemManager
 from cortex.core.mcp_stability import ensure_usage_context, mcp_tool_wrapper
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.plan_acceptance import (
+    uses_plan_acceptance,
+    validate_acceptance_preservation,
+)
 from cortex.core.plan_change_history import (
     append_change_history_entry,
     compute_plan_delta,
@@ -80,7 +90,7 @@ async def _enrich_plan_impl(
         return _missing_target_result()
     if not target.exists():
         return _plan_not_found_result(target)
-    return await _enrich_existing_plan(target, resolved_clarifications, ctx)
+    return await _enrich_existing_plan(root, target, resolved_clarifications, ctx)
 
 
 def _missing_target_result() -> str:
@@ -118,6 +128,7 @@ def _append_implementation_delta_if_needed(
 
 
 async def _enrich_existing_plan(
+    root: Path,
     target: Path,
     resolved_clarifications: dict[str, str],
     ctx: MCPContext | None,
@@ -127,7 +138,13 @@ async def _enrich_existing_plan(
         content, resolved_clarifications
     )
     enriched = _append_implementation_delta_if_needed(content, enriched, resolved_count)
-    _ = target.write_text(enriched, encoding="utf-8")
+    if error := await _persist_enrichment(root, target, content, enriched):
+        return EnrichPlanResult(
+            status=ToolResultStatus.ERROR,
+            file_path=str(target),
+            message="Plan enrichment rejected",
+            error=error,
+        ).model_dump_json()
     await log_client(
         ctx,
         "info",
@@ -141,6 +158,28 @@ async def _enrich_existing_plan(
         resolved_markers=resolved_count,
         remaining_markers=remaining_count,
     ).model_dump_json()
+
+
+async def _persist_enrichment(
+    root: Path, target: Path, before: str, enriched: str
+) -> str | None:
+    if not uses_plan_acceptance(before):
+        _ = target.write_text(enriched, encoding="utf-8")
+        return None
+    try:
+        validate_acceptance_preservation(before, enriched)
+        if enriched != before:
+            manager = FileSystemManager(root)
+            _ = await manager.write_file(target, enriched, manager.compute_hash(before))
+    except (
+        OSError,
+        ValueError,
+        FileConflictError,
+        FileLockTimeoutError,
+        GitConflictError,
+    ) as exc:
+        return str(exc)
+    return None
 
 
 @ensure_usage_context
