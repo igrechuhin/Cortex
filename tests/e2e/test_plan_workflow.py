@@ -9,7 +9,6 @@ tool uses tmp_path and does not pollute the real project.
 """
 
 import json
-import re
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from pathlib import Path
@@ -47,34 +46,20 @@ def _assert_plan_path_under_tmp(file_path: object, tmp_path: Path) -> None:
         ), f"Plan must be under tmp_path, got {file_path!r}"
 
 
-def _force_e2e_plan_marked_complete(plan_path: Path) -> None:
-    if not plan_path.exists():
-        return
-    content = plan_path.read_text()
-    if re.search(r"^\*\*Status:\*\*", content, re.MULTILINE):
-        content = re.sub(
-            r"^\*\*Status:\*\*\s*.*$",
-            "**Status:** COMPLETE",
-            content,
-            count=1,
-            flags=re.MULTILINE,
-        )
-    else:
-        content = content.replace("# E2E Plan", "# E2E Plan\n\n**Status:** COMPLETE")
-    _ = plan_path.write_text(content)
-
-
 async def _call_create_plan_e2e(
     create_fn: Callable[..., Awaitable[object]],
 ) -> dict[str, object]:
     create_result = await create_fn(
         title="E2E Plan Test",
-        content="# E2E Plan\n\n**Status:** COMPLETE\n\n## Step 1\n\nDone.\n",
+        content=(
+            "# E2E Plan\n\n## Success Criteria\n\n"
+            "- [required] readiness | Review plan | Check the workflow fixture | yes\n"
+        ),
         slug="e2e-plan-test",
         ctx=None,
     )
     data = _tool_result_dict(create_result)
-    assert data.get("status") == "success" or "plan_path" in str(data)
+    assert data.get("status") == "success", data
     return data
 
 
@@ -88,9 +73,7 @@ async def _call_add_roadmap_e2e(
         ctx=None,
     )
     add_data = _tool_result_dict(add_result)
-    assert add_data.get("status") in ("success", "error") or "line_inserted" in str(
-        add_data
-    )
+    assert add_data.get("status") == "success", add_data
 
 
 async def _call_list_plans_e2e(
@@ -101,12 +84,15 @@ async def _call_list_plans_e2e(
     assert "plans" in list_data or "status" in list_data
 
 
-async def _call_remove_roadmap_e2e(
-    remove_fn: Callable[..., Awaitable[object]],
+async def _assert_pending_roadmap_entry_is_protected(
+    remove_fn: Callable[..., Awaitable[object]], roadmap: Path
 ) -> None:
+    original = roadmap.read_bytes()
     remove_result = await remove_fn(entry_contains="E2E Plan Test", ctx=None)
     remove_data = _tool_result_dict(remove_result)
-    assert remove_data.get("status") == "success"
+    assert remove_data.get("status") == "error", remove_data
+    assert "not marked COMPLETE" in str(remove_data["error"])
+    assert roadmap.read_bytes() == original
 
 
 @contextmanager
@@ -160,7 +146,7 @@ def _write_minimal_memory_bank_and_roadmap(
 @pytest.mark.timeout(120)
 @pytest.mark.asyncio
 async def test_plan_workflow_create_add_list(tmp_path: Path) -> None:
-    """E2E: create_plan → add_roadmap_entry → list_plans (3 tools)."""
+    """Verify a new plan stays registered until acceptance is recorded."""
     memory_bank_dir = ensure_test_cortex_structure(tmp_path)
     plans_dir = get_cortex_path(tmp_path, CortexResourceType.PLANS)
     _write_minimal_memory_bank_and_roadmap(memory_bank_dir, plans_dir)
@@ -170,8 +156,9 @@ async def test_plan_workflow_create_add_list(tmp_path: Path) -> None:
         _assert_plan_path_under_tmp(create_data.get("file_path"), tmp_path)
         await _call_add_roadmap_e2e(get_tool_fn(add_roadmap_entry))
         await _call_list_plans_e2e(get_tool_fn(create_plan))
-        _force_e2e_plan_marked_complete(plans_dir / "e2e-plan-test.md")
-        await _call_remove_roadmap_e2e(get_tool_fn(remove_roadmap_entry))
+        await _assert_pending_roadmap_entry_is_protected(
+            get_tool_fn(remove_roadmap_entry), memory_bank_dir / "roadmap.md"
+        )
 
 
 @pytest.mark.slow
