@@ -22,6 +22,11 @@ from cortex.tools.execution.pre_commit_final_tree import (
 from cortex.tools.execution.session_paths import session_dir
 
 RUN = "123456789abc"
+RUNTIME_OUTPUTS = (
+    ".cortex/experience/experience.db",
+    ".cortex/memory-bank/log.md",
+    ".cortex/temporal.db",
+)
 
 
 def _result(**changes: object) -> FinalSwiftResult:
@@ -101,7 +106,7 @@ def test_stage_capture_requires_exact_clean_candidate(repo: Path) -> None:
     """Changing unstaged bytes or adding an untracked input rejects capture."""
     base = capture_staged_candidate(repo)
     _ = (repo / "input.swift").write_text("// revised")
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(ValueError, match="unstaged change: 'input.swift'"):
         _ = capture_staged_candidate(repo)
     _run_git(repo, "add", "--", "input.swift")
     assert capture_staged_candidate(repo) != base
@@ -114,6 +119,49 @@ def test_stage_capture_rejects_assume_unchanged(repo: Path) -> None:
     """Git index flags cannot conceal direct edits to candidate files."""
     _run_git(repo, "update-index", "--assume-unchanged", "input.swift")
     with pytest.raises(ValueError, match="masked"):
+        _ = capture_staged_candidate(repo)
+
+
+def _stage_runtime_output(repo: Path, name: str) -> Path:
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ = path.write_text("staged output\n")
+    _run_git(repo, "add", "-f", "--", name)
+    return path
+
+
+@pytest.mark.parametrize("name", RUNTIME_OUTPUTS)
+def test_runtime_output_drift_keeps_exact_index_identity(repo: Path, name: str) -> None:
+    """Ignore live output bytes, not a subsequent change to their staged blobs."""
+    path = _stage_runtime_output(repo, name)
+    candidate = capture_staged_candidate(repo)
+    _ = path.write_text("different runtime output\n")
+    assert capture_staged_candidate(repo) == candidate
+    _run_git(repo, "add", "--", name)
+    revised = capture_staged_candidate(repo)
+    assert revised.index_hash != candidate.index_hash
+    assert revised.tree != candidate.tree
+
+
+@pytest.mark.parametrize("replacement", ["missing", "symlink"])
+def test_runtime_output_rejects_replacement(repo: Path, replacement: str) -> None:
+    """The runtime exception cannot hide a deleted path or a new symlink."""
+    name = ".cortex/memory-bank/log.md"
+    path = _stage_runtime_output(repo, name)
+    path.unlink()
+    if replacement == "symlink":
+        path.symlink_to(repo / "input.swift")
+    with pytest.raises(ValueError, match="unstaged change: .*memory-bank/log"):
+        _ = capture_staged_candidate(repo)
+
+
+def test_runtime_output_exception_does_not_cover_other_memory_files(repo: Path) -> None:
+    """Preserve the usual stop on edits to actual documentation inputs."""
+    runtime_log = _stage_runtime_output(repo, ".cortex/memory-bank/log.md")
+    plan_context = _stage_runtime_output(repo, ".cortex/memory-bank/activeContext.md")
+    _ = runtime_log.write_text("append operation\n")
+    _ = plan_context.write_text("unstaged document change\n")
+    with pytest.raises(ValueError, match="activeContext.md"):
         _ = capture_staged_candidate(repo)
 
 
@@ -236,6 +284,8 @@ def _prepare_ordered_commit(repo: Path) -> tuple[StagedCandidate, Path]:
     _ = (repo / ".git" / "info" / "exclude").write_text(".cortex/\n")
     _ = (repo / "input.swift").write_text("// prepared")
     _run_git(repo, "add", "--", "input.swift")
+    for name in RUNTIME_OUTPUTS:
+        _ = _stage_runtime_output(repo, name)
     candidate = capture_staged_candidate(repo)
     session = session_dir(repo) / RUN / "commit"
     session.mkdir(parents=True)
@@ -373,6 +423,8 @@ def _release_ordered_suite(repo: Path, outcome: str) -> None:
         time.sleep(0.02)
     assert (root / "suite-invocations").exists()
     # The triggering interpreter has exited before the suite is allowed to pass.
+    for name in RUNTIME_OUTPUTS:
+        _ = (repo / name).write_text("runtime output during worker\n")
     if outcome == "changed-index":
         _ = (repo / "input.swift").write_text("// different staged candidate")
         _run_git(repo, "add", "--", "input.swift")
@@ -403,6 +455,12 @@ def _assert_ordered_commit_result(
         assert result["committed_tree"] == candidate.tree
         assert result["commit_sha"] == current.head
         assert result["commit_sha"] != candidate.head
+        for name in RUNTIME_OUTPUTS:
+            blob = subprocess.check_output(
+                ["git", "show", f"HEAD:{name}"], cwd=repo, timeout=10
+            )
+            assert blob == b"staged output\n"
+            assert (repo / name).read_text() == "runtime output during worker\n"
     else:
         assert result["status"] == "error", result
         assert current.head == candidate.head
@@ -419,6 +477,8 @@ def test_ordered_commit_survives_caller_exit(repo: Path, outcome: str) -> None:
     candidate, task = _prepare_ordered_commit(repo)
     command = _write_ordered_fixture_scripts(repo)
     _write_commit_task(task, candidate, None)
+    for name in RUNTIME_OUTPUTS:
+        _ = (repo / name).write_text("runtime output before launch\n")
     launched = _call_gate(command, repo)
     assert launched["status"] == "running"
     job = launched["job_id"]

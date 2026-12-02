@@ -59,28 +59,32 @@ def _observe_exit(exits: list[type[BaseException] | None]) -> Iterator[None]:
 
 
 @pytest.mark.parametrize(
-    "entry,parser,executor,lease",
+    "entry,parser,executor,lease,expected_lease_exit",
     [
         (
             worker.main,
             "pre_commit_worker._parse_worker_args",
             "pre_commit_worker._execute_worker",
             "pre_commit_worker.worker_lease",
+            # AI: The quality worker publishes terminal lease evidence before exiting.
+            None,
         ),
         (
             fixer.main,
             "pre_commit_fix_worker._parse_fix_worker_args",
             "pre_commit_fix_worker._execute_worker",
             "pre_commit_fix_worker.worker_lease",
+            SystemExit,
         ),
     ],
 )
-def test_unexpected_handled_worker_error_exits_inside_lease(
+def test_handled_worker_failure_leaves_expected_lease_outcome(
     tmp_path: Path,
     entry: Callable[[], None],
     parser: str,
     executor: str,
     lease: str,
+    expected_lease_exit: type[BaseException] | None,
 ) -> None:
     exits: list[type[BaseException] | None] = []
     prefix = "cortex.tools.execution."
@@ -90,10 +94,11 @@ def test_unexpected_handled_worker_error_exits_inside_lease(
         ),
         patch(prefix + executor, return_value=True),
         patch(prefix + lease, return_value=_observe_exit(exits)),
-        pytest.raises(SystemExit),
+        pytest.raises(SystemExit) as error,
     ):
         entry()
-    assert exits == [SystemExit]
+    assert error.value.code == 1
+    assert exits == [expected_lease_exit]
 
 
 @pytest.mark.parametrize("code,uncertain", [(0, False), (1, False), (-9, True)])

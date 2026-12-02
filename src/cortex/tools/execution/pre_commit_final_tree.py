@@ -16,6 +16,16 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+# AI: Cortex's own tool calls can write these files after the user stages a
+# candidate. Only worktree content can drift; their staged blobs stay bound.
+_RUNTIME_OUTPUTS = frozenset(
+    {
+        b".cortex/experience/experience.db",
+        b".cortex/memory-bank/log.md",
+        b".cortex/temporal.db",
+    }
+)
+
 
 class StagedCandidate(BaseModel):
     """Candidate identity held by the uninterrupted commit server."""
@@ -117,8 +127,36 @@ def _git(root: Path, *args: str) -> bytes:
     )
 
 
+def _check_worktree(root: Path) -> None:
+    changes = _git(
+        root,
+        "diff",
+        "--raw",
+        "-z",
+        "--no-renames",
+        "--no-ext-diff",
+        "--ignore-submodules=none",
+        "--",
+    ).split(b"\0")
+    # BELIEF: Raw Git output without rename detection has one metadata record
+    # and one path per change, followed by an empty field.
+    metadata = changes[:-1:2]
+    paths = changes[1:-1:2]
+    for change, path in zip(metadata, paths, strict=True):
+        old_mode, new_mode, _, _, status = change.split()
+        if (
+            path not in _RUNTIME_OUTPUTS
+            or status != b"M"
+            or old_mode != b":100644"
+            or new_mode != b"100644"
+        ):
+            raise ValueError(
+                f"The candidate has an unstaged change: {os.fsdecode(path)!r}"
+            )
+
+
 def capture_staged_candidate(root: Path) -> StagedCandidate:
-    """Reject tracked worktree divergence, untracked inputs, and masked index paths."""
+    """Bind the full index while rejecting changes to worktree inputs."""
     root = root.resolve(strict=True)
     if (
         Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel").rstrip(b"\n")))
@@ -133,7 +171,7 @@ def capture_staged_candidate(root: Path) -> StagedCandidate:
         if entry
     ):
         raise ValueError("The candidate has masked index paths")
-    _ = _git(root, "diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none", "--")
+    _check_worktree(root)
     if _git(root, "ls-files", "--others", "--exclude-standard", "-z"):
         raise ValueError("The candidate has untracked inputs")
     index = _git(root, "ls-files", "--stage", "-z")

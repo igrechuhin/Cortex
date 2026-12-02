@@ -55,7 +55,13 @@ class TestCommitPipelineAlignment:
         return _read_commit_pipeline_content()
 
     def test_native_preparation_precedes_proof(self, pipeline_content: str) -> None:
-        names = ("Preparation", "Stage Candidate", "Ordered Pass", "Commit", "Cleanup")
+        names = (
+            "Preparation",
+            "Stage Candidate",
+            "Ordered Pass",
+            "First Blocker Repair",
+            "Cleanup",
+        )
         offsets = [pipeline_content.index(f"## {name}\n") for name in names]
         assert offsets == sorted(offsets)
         assert 'session(operation="checkpoint")' in pipeline_content
@@ -65,18 +71,17 @@ class TestCommitPipelineAlignment:
         assert "credentials" in pipeline_content
         assert "submodule" in pipeline_content
 
-    def test_native_commit_requires_the_authenticated_receipt(
+    def test_native_worker_verifies_and_commits_the_prepared_candidate(
         self, pipeline_content: str
     ) -> None:
         ordered = pipeline_content.split("## Ordered Pass", 1)[1].split(
             "## First Blocker Repair", 1
         )[0]
-        commit = pipeline_content.split("## Commit\n", 1)[1].split("## Optional", 1)[0]
-        assert 'gate_intent: "ordered-final"' in ordered
-        assert "staged_final_authorized" in ordered
-        assert "candidate_tree" in ordered
-        assert 'gate_intent: "commit-ordered-final"' in commit
-        assert "commit_sha" in commit and "committed_tree" in commit
+        assert 'gate_intent: "run-ordered-commit"' in ordered
+        assert "commit_message" in ordered and "candidate_tree" in ordered
+        assert "resume the same commit run" in ordered
+        assert "same worker verifies the candidate again" in ordered
+        assert "commit_sha" in ordered and "committed_tree" in ordered
         assert "configured timeout and thresholds" in ordered
 
     def test_native_repair_restarts_at_the_first_check(

@@ -22,10 +22,16 @@ def test_collect_md_files_excludes_history_and_session_cache(tmp_path: Path) -> 
     _ = (cache / "pre.md").write_text("# cache\n", encoding="utf-8")
     keep = bank / "active.md"
     _ = keep.write_text("# active\n", encoding="utf-8")
+    operation_log = bank / "log.md"
+    _ = operation_log.write_text("# generated\n", encoding="utf-8")
+    authored_log = tmp_path / "log.md"
+    _ = authored_log.write_text("# authored\n", encoding="utf-8")
 
     out = collect_pre_commit_markdown_paths(tmp_path)
 
     assert str(keep) in out
+    assert str(authored_log) in out
+    assert str(operation_log) not in out
     assert not any("history" in Path(p).parts for p in out)
     assert not any(".cache" in Path(p).parts for p in out)
 

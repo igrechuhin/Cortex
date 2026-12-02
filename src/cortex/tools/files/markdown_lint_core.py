@@ -59,6 +59,7 @@ _ALL_MARKDOWN_EXCLUDE_PREFIXES = (
     # authored docs; they also bypass ARG_MAX when relocated inside a repo.
     ".preservation/",
 )
+_OPERATIONS_LOG_PATH = ".cortex/memory-bank/log.md"
 _CI_PARITY_MAX_MARKDOWN_FILES = 500
 
 __all__ = [
@@ -310,6 +311,9 @@ def _is_markdown_source(path: Path, project_root: Path) -> bool:
     except ValueError:
         return False
     if any(part in _ALL_MARKDOWN_EXCLUDE_DIRS for part in rel.parts):
+        return False
+    # AI: The operation log is generated on tool calls, not authored Markdown.
+    if rel.as_posix() == _OPERATIONS_LOG_PATH:
         return False
     return not any(
         rel.as_posix().startswith(prefix) for prefix in _ALL_MARKDOWN_EXCLUDE_PREFIXES
