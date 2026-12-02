@@ -1,7 +1,5 @@
 # Cortex Operations Log
 
-## [2026-09-08T19:46] plan | Created plan: Demo Plan ·2
-
 ## [2026-09-08T19:46] plan | Created plan: Demo Plan ·3
 
 ## [2026-09-08T19:46] plan | Created plan: Demo Plan ·4
@@ -2329,3 +2327,5 @@ status=success; changed_files=None
 ## [2026-12-01T21:44] plan | Completed plan: Preserve single Cortex commit verification across client disconnects
 
 One supervised worker runs ordered verification and commits the exact authorized tree after disconnect. The focused Cortex gate passed, and the fixture recorded a single suite invocation with idempotent reconnects and rejection of failed or changed inputs.
+
+## [2026-12-02T09:55] lint | Quality gate failed

@@ -13,7 +13,7 @@ from cortex.tools.plans.completion_content import (
     create_section_and_append,
     find_roadmap_bullet_line,
     has_completed_entry_for_date_and_title,
-    remove_line_at,
+    remove_roadmap_bullet_line,
 )
 from cortex.tools.plans.completion_io import (
     read_file,
@@ -196,7 +196,7 @@ async def do_complete_plan(
         return err
     assert roadmap_content is not None and line_num is not None
 
-    new_roadmap = remove_line_at(roadmap_content, line_num)
+    new_roadmap = remove_roadmap_bullet_line(roadmap_content, line_num)
     write_err = await write_roadmap(roadmap_path, new_roadmap, root)
     if write_err:
         return complete_plan_error("Failed to update roadmap", None, None, write_err)

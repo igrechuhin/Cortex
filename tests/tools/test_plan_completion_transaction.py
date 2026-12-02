@@ -152,6 +152,24 @@ def test_legacy_plan_receives_done_frontmatter() -> None:
 
 
 @pytest.mark.asyncio
+async def test_completing_only_plan_preserves_roadmap_spacing(tmp_path: Path) -> None:
+    fixture = seed_completion(tmp_path)
+    before_bullet = "# Roadmap\n\n## Pending\n\n"
+    after_bullet = "### Pipeline Infrastructure\n"
+    _ = fixture.roadmap.write_text(
+        before_bullet
+        + "- **Sample** - PENDING - Plan: .cortex/plans/sample.md\n\n"
+        + after_bullet,
+        encoding="utf-8",
+    )
+
+    result = await run_completion_transaction(fixture.root, completion_request())
+
+    assert result.status == OperationStatus.SUCCESS
+    assert fixture.roadmap.read_text(encoding="utf-8") == before_bullet + after_bullet
+
+
+@pytest.mark.asyncio
 async def test_success_persists_done_and_archives_once(tmp_path: Path) -> None:
     fixture = seed_completion(tmp_path)
 

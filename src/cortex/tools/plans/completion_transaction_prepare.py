@@ -16,7 +16,7 @@ from cortex.tools.plans.completion_content import (
     append_progress_entry_content,
     create_section_and_append,
     has_completed_entry_for_date_and_title,
-    remove_line_at,
+    remove_roadmap_bullet_line,
 )
 from cortex.tools.plans.completion_transaction_io import (
     hash_text,
@@ -264,7 +264,7 @@ def _append_memory_records(
             CompletionFileKey.ROADMAP,
             roadmap,
             roadmap_before,
-            remove_line_at(roadmap_before, line),
+            remove_roadmap_bullet_line(roadmap_before, line),
         )
     )
     files.append(

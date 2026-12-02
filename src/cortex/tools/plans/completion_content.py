@@ -23,14 +23,24 @@ def find_roadmap_bullet_line(content: str, plan_title: str) -> int | None:
     return None
 
 
-def remove_line_at(content: str, one_based_line: int) -> str:
-    """Remove the line at the given 1-based index; return new content."""
+def remove_roadmap_bullet_line(content: str, one_based_line: int) -> str:
+    """Remove a completed plan's bullet and merge the blank lines it separates."""
     lines = content.split("\n")
-    idx = one_based_line - 1
-    if idx < 0 or idx >= len(lines):
+    index = one_based_line - 1
+    if index < 0 or index >= len(lines):
         return content
-    new_lines = lines[:idx] + lines[idx + 1 :]
-    return "\n".join(new_lines)
+
+    end = index + 1
+    # AI: The final split element can represent only the trailing newline.
+    if (
+        0 < index
+        and end < len(lines) - 1
+        and not lines[index - 1].strip()
+        and not lines[end].strip()
+    ):
+        end += 1
+    del lines[index:end]
+    return "\n".join(lines)
 
 
 def find_completed_work_section(content: str, date_str: str) -> tuple[int, int] | None:
