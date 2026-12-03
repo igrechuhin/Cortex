@@ -146,7 +146,6 @@ def _patch_roots_for_complete_plan(root: Path):
     with ExitStack() as stack:
         for mod in (
             "cortex.tools.plans.completion.resolve_project_root_async",
-            "cortex.tools.plans.operations_log_hooks.resolve_project_root_async",
             "cortex.tools.plans.crud.resolve_project_root_async",
         ):
             _ = stack.enter_context(

@@ -36,6 +36,18 @@ from tests.helpers.path_helpers import (
 )
 
 
+@pytest.fixture(autouse=True, scope="session")
+def isolate_cortex_user_state(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Generator[None]:
+    """Keep fallback runtime databases outside real user state during the suite."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(
+            "XDG_STATE_HOME", str(tmp_path_factory.mktemp("cortex-user-state"))
+        )
+        yield
+
+
 @pytest.fixture(autouse=True)
 def isolate_mcp_connection_state() -> Generator[None]:
     """Reset MCP circuit-breaker globals so tests cannot leak degraded mode (xdist)."""

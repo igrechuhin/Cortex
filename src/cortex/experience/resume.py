@@ -68,11 +68,12 @@ def scan_incomplete_runs(
     Best-effort: returns [] when the store is absent or unreadable so
     session orientation never fails on a broken experience database.
     """
-    if not experience_db_path(project_root).exists():
-        return []
     ttl = ttl_seconds if ttl_seconds is not None else resume_ttl_seconds()
     try:
-        core = ExperienceStoreCore(experience_db_path(project_root))
+        db_path = experience_db_path(project_root)
+        if not db_path.is_file():
+            return []
+        core = ExperienceStoreCore(db_path)
         _ = core.mark_abandoned_runs(ttl, now)
         return core.incomplete_runs(ttl, now)
     except Exception as exc:  # noqa: BLE001
@@ -187,12 +188,13 @@ def build_resume_plan(
     lists pipeline run ids whose owner processes are still alive (live
     sibling connections); such runs are never attached as a fallback match.
     """
-    if not experience_db_path(project_root).exists():
-        return not_resumable(pipeline, "no experience store; start fresh")
     ttl = ttl_seconds if ttl_seconds is not None else resume_ttl_seconds()
     excluded = excluded_owners if excluded_owners is not None else frozenset[str]()
     try:
-        core = ExperienceStoreCore(experience_db_path(project_root))
+        db_path = experience_db_path(project_root)
+        if not db_path.is_file():
+            return not_resumable(pipeline, "no experience store; start fresh")
+        core = ExperienceStoreCore(db_path)
         _ = core.mark_abandoned_runs(ttl, now)
         run = _find_run(core, session_id, pipeline, ttl, now, excluded)
     except Exception as exc:  # noqa: BLE001

@@ -14,7 +14,7 @@ from typing import cast
 
 import pytest
 
-from cortex.experience.recorder import record_phase_event
+from cortex.experience.recorder import experience_db_path, record_phase_event
 from cortex.experience.resume import build_resume_plan
 from cortex.tools.session.pipeline_handoff_io import (
     op_clear,
@@ -165,7 +165,7 @@ def test_session_scan_survives_broken_store(tmp_path: Path, session_env: str) ->
     _ = record_phase_event(
         tmp_path, session_env, "implement", "select", "running", enabled=True
     )
-    db_path = tmp_path / ".cortex" / "experience" / "experience.db"
+    db_path = experience_db_path(tmp_path)
     # AI: replace the db (and its WAL sidecars) with a directory so sqlite
     # cannot open it — overwriting bytes alone is masked by the WAL file.
     db_path.unlink()

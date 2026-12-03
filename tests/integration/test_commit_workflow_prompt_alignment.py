@@ -67,7 +67,7 @@ class TestCommitPipelineAlignment:
         assert 'session(operation="checkpoint")' in pipeline_content
         assert "snapshot_ref" in pipeline_content
         assert "git add -A" in pipeline_content
-        assert ".cortex/temporal.db" in pipeline_content
+        assert "Cortex runtime databases stay local" in pipeline_content
         assert "credentials" in pipeline_content
         assert "submodule" in pipeline_content
 

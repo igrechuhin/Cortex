@@ -111,12 +111,9 @@ async def test_preview_is_read_only(root: Path) -> None:
 async def test_archive_preserves_body_links_and_history(root: Path) -> None:
     plans = root / ".cortex/plans"
     memory = root / ".cortex/memory-bank"
-    with patch(
-        "cortex.tools.plans.plan._append_plan_complete_log", new=AsyncMock()
-    ) as log:
-        result = await _cancel()
+    result = await _cancel()
     assert result["status"] == "success", result
-    log.assert_not_called()
+    assert not (memory / "log.md").exists()
     assert not (plans / "sample.md").exists()
     assert not (memory / "activeContext.md").exists()
     assert not (memory / "progress.md").exists()

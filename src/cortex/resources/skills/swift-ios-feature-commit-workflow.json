@@ -18,7 +18,7 @@
     "plan: session(start) → plan(create) → plan(register)",
     "implement: Route case → DTO → domain model → Endpoint → UseCase → Repository → ViewModel(@Observable @MainActor) → SwiftUI View(.task) → unit tests → xcodebuild test",
     "commit: pipeline_handoff(init) → run_quality_gate() → git add <files> → git commit",
-    "docs: update_memory_bank(progress_append) → update_memory_bank(log_append) → run_docs_gate()"
+    "docs: update_memory_bank(progress_append) → run_docs_gate()"
   ],
   "example_invocations": [
     "Implement CounterpartyDetails remote layer: DTO, endpoint, use case, profile screen, 18 files, BUILD SUCCEEDED Swift 6.2.",

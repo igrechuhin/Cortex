@@ -333,10 +333,11 @@ def _schedule_temporal_index(project_root: Path) -> None:
 
 async def index_temporal_async(project_root: Path) -> None:
     try:
+        from cortex.core.runtime_state import temporal_db_path
         from cortex.memory.temporal_indexer import TemporalIndexer
         from cortex.memory.temporal_store import TemporalMemoryStore
 
-        store = TemporalMemoryStore(project_root / ".cortex" / "temporal.db")
+        store = TemporalMemoryStore(temporal_db_path(project_root))
         counts = await asyncio.to_thread(TemporalIndexer(store, project_root).index_all)
         total = sum(counts.values())
         logger.info("[temporal] Indexed %s facts from %s files", total, len(counts))

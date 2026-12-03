@@ -19,6 +19,7 @@ from cortex.core.context_logging import MCPContext, log_client
 from cortex.core.file_system import FileSystemManager
 from cortex.core.models import OperationStatus, PlanReadSource
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.runtime_state import temporal_db_path
 from cortex.core.usage_context import (
     get_current_managers,
     get_current_project_root,
@@ -58,10 +59,6 @@ from cortex.tools.response_builder import error_response
 from cortex.validation.schema_validator import SchemaValidator
 
 logger = logging.getLogger(__name__)
-
-
-def _temporal_db_path(root: Path) -> Path:
-    return root / ".cortex" / "temporal.db"
 
 
 def _parse_json_content(content: str | None) -> dict[str, str] | None:
@@ -746,7 +743,7 @@ def index_temporal_file(root: Path, file_path: Path, result: str) -> None:
     from cortex.memory.temporal_indexer import TemporalIndexer
     from cortex.memory.temporal_store import TemporalMemoryStore
 
-    indexer = TemporalIndexer(TemporalMemoryStore(_temporal_db_path(root)), root)
+    indexer = TemporalIndexer(TemporalMemoryStore(temporal_db_path(root)), root)
     _ = indexer.index_file(file_path)
 
 
@@ -760,7 +757,7 @@ def _invalidate_temporal_fact(root: Path, content: str | None) -> str:
         return json.dumps(error_response(error=f"Missing fields: {', '.join(missing)}"), indent=2)
     from cortex.memory.temporal_store import TemporalMemoryStore
 
-    store = TemporalMemoryStore(_temporal_db_path(root))
+    store = TemporalMemoryStore(temporal_db_path(root))
     changed = store.invalidate(
         subject=payload["subject"],
         predicate=payload["predicate"],

@@ -24,18 +24,11 @@ from cortex.tools.plans.update_memory_bank import update_memory_bank
 
 @contextmanager
 def _patch_root(tmp_path: Path):
-    """Patch all project-root resolvers used by plan/complete/log hooks."""
+    """Patch all project-root resolvers used by plan creation and completion."""
     with ExitStack() as stack:
         _ = stack.enter_context(
             patch(
                 "cortex.tools.plans.completion.resolve_project_root_async",
-                new_callable=AsyncMock,
-                return_value=tmp_path,
-            )
-        )
-        _ = stack.enter_context(
-            patch(
-                "cortex.tools.plans.operations_log_hooks.resolve_project_root_async",
                 new_callable=AsyncMock,
                 return_value=tmp_path,
             )

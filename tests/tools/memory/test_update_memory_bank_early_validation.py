@@ -27,7 +27,6 @@ def _make_request(**kwargs: object) -> UpdateRequest:
         "date_str": None,
         "title": None,
         "summary": None,
-        "operation_type": None,
         "skip_classification": False,
     }
     defaults.update(kwargs)

@@ -17,6 +17,10 @@ from cortex.core.progress_types import SessionProgress, report_structured_progre
 from cortex.server import mcp
 from cortex.tools.models_base import StrictBaseModel
 from cortex.tools.session.git_lfs import GitLfsOperation, run_session_git_lfs
+from cortex.tools.session.runtime_state_cleanup import (
+    RuntimeStateOperation,
+    runtime_state_cleanup,
+)
 
 
 class _SessionDispatchArgs(StrictBaseModel):
@@ -44,7 +48,7 @@ def _session_error_invalid_operation(operation: str) -> str:
             "error": (
                 f"Invalid operation '{operation}'. "
                 "Use start, register, deregister, compact, predict, checkpoint, "
-                "lfs_status, lfs_install, or lfs_track."
+                "lfs_status, lfs_install, lfs_track, runtime_state_status, or runtime_state_untrack."
             ),
         },
         indent=2,
@@ -334,7 +338,7 @@ async def session(
     lfs_pattern: str | None = None,
 ) -> str:
     # fmt: on
-    """USE WHEN: Session lifecycle, Git checkpoints, or repository Git LFS setup.
+    """USE WHEN: Session lifecycle, Git checkpoints, Git LFS, or legacy runtime cleanup.
 
     session(operation="checkpoint") preserves tracked staged/unstaged content in
     a new shared refs/cortex/checkpoints/* ref, including in linked worktrees.
@@ -347,6 +351,11 @@ async def session(
     lfs_track adds one explicit lfs_pattern to .gitattributes. Matched files
     can have their timestamps or permissions updated by Git LFS. Neither
     mutation stages files, rewrites history, or transfers objects.
+
+    runtime_state_status lists legacy SQLite paths still in the repository index.
+    Use runtime_state_untrack only with explicit authority to stage removal of
+    those paths. It keeps local files, ignores those exact paths locally and
+    leaves unrelated staging and Git history unchanged.
 
     EXAMPLES: session(operation="start", goal="Fix auth bug");
     session(operation="checkpoint"); session(operation="compact", summary="Handoff");
@@ -362,6 +371,8 @@ async def session(
     normalized = operation.strip().lower()
     if normalized in GitLfsOperation:
         return await run_session_git_lfs(GitLfsOperation(normalized), lfs_pattern, ctx)
+    if normalized in RuntimeStateOperation:
+        return await runtime_state_cleanup(RuntimeStateOperation(normalized), ctx)
     return await _session_run(
         operation,
         task_description,

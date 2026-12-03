@@ -13,6 +13,7 @@ import logging
 import os
 from pathlib import Path
 
+from cortex.core.runtime_state import experience_db_path as experience_db_path
 from cortex.experience.artifacts import store_artifact
 from cortex.experience.embedding_index_core import EmbeddingIndexCore
 from cortex.experience.embedding_models import TaskEmbeddingRecord
@@ -35,7 +36,6 @@ from cortex.experience.store_core import ExperienceStoreCore
 logger = logging.getLogger(__name__)
 
 RECORDING_ENV_FLAG = "CORTEX_EXPERIENCE_RECORDING"
-EXPERIENCE_DB_RELATIVE_POSIX = ".cortex/experience/experience.db"
 
 _DISABLED_VALUES = frozenset({"0", "false", "off", "no"})
 
@@ -60,10 +60,6 @@ def recording_enabled(override: bool | None = None) -> bool:
 def recording_failure_count() -> int:
     """Return the number of recording failures since process start."""
     return _failure_count
-
-
-def experience_db_path(project_root: Path) -> Path:
-    return project_root / EXPERIENCE_DB_RELATIVE_POSIX
 
 
 def _deterministic_id(kind: str, *parts: str) -> str:
@@ -234,10 +230,11 @@ def record_run_end(
     """
     if not recording_enabled(enabled):
         return None
-    if not experience_db_path(project_root).exists():
-        return None
     try:
-        core = ExperienceStoreCore(experience_db_path(project_root))
+        db_path = experience_db_path(project_root)
+        if not db_path.is_file():
+            return None
+        core = ExperienceStoreCore(db_path)
         session = ensure_lineage(core, session_id, pipeline)
         node = _append_run_end_node(core, session.id, reason)
         return node.id if node is not None else None

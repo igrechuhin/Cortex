@@ -16,8 +16,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-# AI: Cortex's own tool calls can write these files after the user stages a
-# candidate. Only worktree content can drift; their staged blobs stay bound.
+# AI: Older Cortex clients can still write these historical files. Only their
+# worktree contents can drift. Staged blobs stay bound to the candidate.
 _RUNTIME_OUTPUTS = frozenset(
     {
         b".cortex/experience/experience.db",

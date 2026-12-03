@@ -25,6 +25,33 @@ def _minimal_roadmap() -> str:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("existing_log", [None, b"# Operations Log\n\nHistory.\n"])
+async def test_legacy_log_append_preserves_historical_log(
+    tmp_path: Path, existing_log: bytes | None
+) -> None:
+    memory_bank = get_cortex_path(tmp_path, CortexResourceType.MEMORY_BANK)
+    log_path = memory_bank / MemoryBankFile.LOG
+    log_path.parent.mkdir(parents=True)
+    if existing_log is not None:
+        _ = log_path.write_bytes(existing_log)
+
+    with patch(
+        "cortex.core.project_root_resolver.resolve_project_root_async",
+        new_callable=AsyncMock,
+        return_value=tmp_path,
+    ):
+        raw = await update_memory_bank(
+            operation="log_append", operation_type="fix", title="Old caller"
+        )
+
+    result = json.loads(raw)
+    assert result["status"] == "error"
+    assert result["error"] == "Operations log retired"
+    assert result["line_inserted"] is None
+    assert (log_path.read_bytes() if log_path.exists() else None) == existing_log
+
+
+@pytest.mark.asyncio
 async def test_roadmap_add_writes_wal_entry(tmp_path: Path) -> None:
     mem = get_cortex_path(tmp_path, CortexResourceType.MEMORY_BANK)
     mem.mkdir(parents=True)

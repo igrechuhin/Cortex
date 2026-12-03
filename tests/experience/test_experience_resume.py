@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from cortex.experience.models import ExperienceNodeStatus
-from cortex.experience.recorder import record_phase_event
+from cortex.experience.recorder import experience_db_path, record_phase_event
 from cortex.experience.resume import (
     RESUME_TTL_ENV,
     build_resume_plan,
@@ -38,7 +38,7 @@ def test_resume_ttl_seconds_env_override(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_scan_incomplete_runs_without_store_is_empty(tmp_path: Path) -> None:
     # Arrange / Act / Assert: must not create the database as a side effect.
     assert scan_incomplete_runs(tmp_path) == []
-    assert not (tmp_path / ".cortex" / "experience" / "experience.db").exists()
+    assert not experience_db_path(tmp_path).exists()
 
 
 def test_scan_incomplete_runs_marks_stale_and_lists_fresh(tmp_path: Path) -> None:

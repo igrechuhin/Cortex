@@ -299,8 +299,9 @@ def test_storage_failure_is_swallowed_and_logged(tmp_path: Path) -> None:
     # Arrange: a file where the experience directory should be forces an OSError.
     # AI: the cortex logger sets propagate=False, so capture via a direct handler
     # instead of caplog (which listens on the root logger).
-    (tmp_path / ".cortex").mkdir()
-    _ = (tmp_path / ".cortex" / "experience").write_text("not a dir", encoding="utf-8")
+    state_directory = experience_db_path(tmp_path).parent
+    state_directory.parent.mkdir(parents=True, exist_ok=True)
+    _ = state_directory.write_text("not a dir", encoding="utf-8")
     failures_before = recording_failure_count()
     records: list[logging.LogRecord] = []
     handler = _ListHandler(records)

@@ -186,6 +186,17 @@ Use the existing `session()` tool for Git LFS in the attached Git worktree:
   files' timestamps or permissions. Review the resulting changes before
   staging. Existing files may need renormalization to use their new attributes.
 
+Cortex keeps its experience and timeline SQLite databases in project-local Git
+metadata. For a directory without Git, it uses a separate per-project path in
+the user's state directory. Startup imports legacy SQLite data without replacing
+an existing local store. Existing Markdown operations logs remain readable.
+
+- `session(operation="runtime_state_status")` lists the exact legacy SQLite
+  paths still in the index.
+- `session(operation="runtime_state_untrack")` requires explicit authorization
+  to stage deletion of those paths. It keeps the local files, adds local Git
+  exclusions, and preserves unrelated index entries and Git history.
+
 The operations do not stage, commit, rewrite history, or transfer LFS objects.
 
 ### Exact phase-result publication

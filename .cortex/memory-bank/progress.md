@@ -1,6 +1,10 @@
 <!-- memory_type: milestone -->
 # Progress Log
 
+## 2026-12-03
+
+- **Keep Cortex runtime state local and retire the operations log** - COMPLETE. Verified SQLite recovery, Swift and Python startup, scoped cleanup, Git fast-forward, and the native ordered commit in temporary fixtures.
+
 ## 2026-12-01
 
 - **Enforce descriptive names in Cortex quality gates** - COMPLETE. Cortex now requires names that describe their domain role. The shared quality worker rejects recognized tracking prefixes in new Swift or Python declarations and filenames, with exact sourced exceptions for legitimate names. Native Do and staged Commit fixture probes rejected both TW05 examples and the filename. The full M1 gate passed 9,133 tests with four skipped and 92.26% coverage.

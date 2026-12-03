@@ -11,6 +11,7 @@ from pathlib import Path
 
 from cortex.core.exceptions import FileLockTimeoutError
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.runtime_state import temporal_db_path
 from cortex.linking.transclusion_engine import TransclusionEngine
 from cortex.managers.lazy_manager import LazyManager
 from cortex.managers.types import ManagersDict
@@ -87,9 +88,7 @@ def _append_provenance(root: Path, path: Path, record: MigrationRecord) -> None:
 def _append_temporal_provenance(
     root: Path, path: Path, record: MigrationRecord
 ) -> None:
-    database = get_cortex_path(root, CortexResourceType.CORTEX_DIR) / "temporal.db"
-    validate_contained_path(database, root)
-    store = TemporalMemoryStore(database)
+    store = TemporalMemoryStore(temporal_db_path(root))
     for item in record.plan.relocations:
         store.add_fact(
             TemporalFact(

@@ -68,10 +68,6 @@ def archive_fixture(tmp_path: Path) -> Iterator[Path]:
             "cortex.tools.plans.register.resolve_project_root_async",
             new=AsyncMock(return_value=root),
         ),
-        patch(
-            "cortex.tools.plans.operations_log_hooks.resolve_project_root_async",
-            new=AsyncMock(return_value=root),
-        ),
         patch("cortex.core.mcp_stability_usage.get_current_managers", return_value={}),
     ):
         try:

@@ -36,3 +36,4 @@ Reference for Cortex MCP tools, resources, and related APIs.
 - 2026-11-30: Source content changed (prior snapshot archived as sources/docs-api-tools-md-v20.md).
 - 2026-12-01: Source content changed (prior snapshot archived as sources/docs-api-tools-md-v21.md).
 - 2026-12-03: Source content changed (prior snapshot archived as sources/docs-api-tools-md-v22.md).
+- 2026-12-03: Source content changed (prior snapshot archived as sources/docs-api-tools-md-v23.md).

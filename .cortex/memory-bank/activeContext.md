@@ -3,6 +3,10 @@
 
 **This file records completed work only.** For current status and upcoming work see [roadmap.md](roadmap.md).
 
+## Completed Work (2026-12-03)
+
+- ✅ **Keep Cortex runtime state local and retire the operations log** - COMPLETE (2026-12-03) - Kept project SQLite state outside Git, preserved legacy timeline and experience, and retired Markdown operations-log writes.
+
 ## Completed Work (2026-12-01)
 
 - ✅ **Enforce descriptive names in Cortex quality gates** - COMPLETE (2026-12-01) - Cortex now requires names that describe their domain role. The shared quality worker rejects recognized tracking prefixes in new Swift or Python declarations and filenames, with exact sourced exceptions for legitimate names. Native Do and staged Commit fixture probes rejected both TW05 examples and the filename. The full M1 gate passed 9,133 tests with four skipped and 92.26% coverage.

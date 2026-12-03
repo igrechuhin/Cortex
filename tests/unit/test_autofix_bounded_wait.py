@@ -87,9 +87,6 @@ def bounded_autofix(tmp_path: Path) -> Iterator[MagicMock]:
                 return_value=0.001,
             )
         )
-        _ = stack.enter_context(
-            patch.object(gate, "append_log_entry_best_effort", new_callable=AsyncMock)
-        )
         spawn = stack.enter_context(
             patch(
                 "cortex.tools.execution.pre_commit_detached.spawn_detached_fix_worker",

@@ -20,6 +20,7 @@ from cortex.core.metadata_cache import (
 )
 from cortex.core.metadata_index import MetadataIndex
 from cortex.core.metadata_queries import validate_index_consistency_from_data
+from cortex.core.runtime_state import temporal_db_path
 from cortex.core.token_counter import TokenCounter
 from cortex.managers.types import ManagersDict
 from cortex.memory.temporal_store import (
@@ -123,7 +124,7 @@ def _seed_history(root: Path) -> TemporalMemoryStore:
         ".cortex/wal/write_log.jsonl",
         b'{"historical":".cortex/memory-bank/reviews/report-0.md"}\n',
     )
-    store = TemporalMemoryStore(root / ".cortex/temporal.db")
+    store = TemporalMemoryStore(temporal_db_path(root))
     store.add_fact(
         TemporalFact(
             category=TemporalFactCategory.STATUS,

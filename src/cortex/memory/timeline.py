@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from cortex.core.runtime_state import temporal_db_path
 from cortex.memory.temporal_store import (
     TemporalFact,
     TemporalFactCategory,
@@ -34,7 +35,7 @@ def _resolve_as_of(value: str | None) -> str:
 def memory_timeline_handle(
     input_data: MemoryTimelineInput, project_root: Path
 ) -> MemoryTimelineResult:
-    store = TemporalMemoryStore(project_root / ".cortex" / "temporal.db")
+    store = TemporalMemoryStore(temporal_db_path(project_root))
     as_of = _resolve_as_of(input_data.as_of)
     if input_data.show_invalidated:
         facts = store.all_facts(

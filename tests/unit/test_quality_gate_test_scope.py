@@ -279,7 +279,6 @@ def _patch_scoped_gate(
     for name in (
         "persist_gate_feedback",
         "record_gate_result",
-        "append_log_entry_best_effort",
     ):
         _ = stack.enter_context(patch.object(gate, name, new_callable=AsyncMock))
     _ = stack.enter_context(

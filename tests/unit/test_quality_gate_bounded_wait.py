@@ -90,8 +90,9 @@ def _patch_finalization(stack: ExitStack) -> tuple[AsyncMock, MagicMock]:
         "append_agent_log_to_quality_result",
     ):
         _ = stack.enter_context(patch(f"{module}.{name}"))
-    for name in ("record_gate_result", "append_log_entry_best_effort"):
-        _ = stack.enter_context(patch(f"{module}.{name}", new_callable=AsyncMock))
+    _ = stack.enter_context(
+        patch(f"{module}.record_gate_result", new_callable=AsyncMock)
+    )
     return feedback, tracker.return_value
 
 

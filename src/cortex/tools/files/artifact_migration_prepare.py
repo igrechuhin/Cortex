@@ -8,6 +8,12 @@ import os
 from pathlib import Path
 
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.runtime_state import (
+    SQLITE_SIDECAR_SUFFIXES,
+    RuntimeDatabase,
+    legacy_database_path,
+    runtime_database_location,
+)
 from cortex.core.security import InputValidator
 from cortex.managers.types import ManagersDict
 from cortex.tools.artifacts.artifact_types import get_artifact_directories
@@ -103,6 +109,19 @@ def _collect_moves(
     return moves
 
 
+def _collect_timeline_snapshot(root: Path, snapshot: dict[str, str]) -> None:
+    target = runtime_database_location(root, RuntimeDatabase.TEMPORAL)
+    if not target.exists():
+        target = legacy_database_path(root, RuntimeDatabase.TEMPORAL)
+        validate_contained_path(target, root)
+    for suffix in ("", *SQLITE_SIDECAR_SUFFIXES):
+        path = target.with_name(target.name + suffix)
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"Not a regular timeline migration input: {path.name}")
+        key = f"runtime-state:{RuntimeDatabase.TEMPORAL}{suffix}"
+        snapshot[key] = byte_hash(path.read_bytes()) if path.exists() else "absent"
+
+
 def _collect_inputs(
     root: Path, snapshot: dict[str, str], inputs: dict[Path, bytes]
 ) -> None:
@@ -114,9 +133,7 @@ def _collect_inputs(
         cortex / "wal" / "write_log.jsonl",
         cortex / "wal" / "artifact_relocations.jsonl",
     ]
-    paths.extend(
-        cortex / name for name in ("temporal.db", "temporal.db-wal", "temporal.db-shm")
-    )
+    _collect_timeline_snapshot(root, snapshot)
     for path in paths:
         validate_contained_path(path, root)
         if path.exists():

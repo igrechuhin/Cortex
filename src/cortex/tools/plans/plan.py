@@ -312,49 +312,6 @@ def _plan_request_has_required_args(request: _PlanDispatchRequest) -> bool:
     return True
 
 
-async def _append_plan_create_log(
-    result_str: str, title: str | None, ctx: MCPContext | None
-) -> None:
-    from cortex.tools.plans.operations_log import OperationsLogType
-    from cortex.tools.plans.operations_log_hooks import (
-        append_log_entry_best_effort,
-        parse_json_object,
-    )
-
-    result_obj = parse_json_object(result_str)
-    if result_obj and result_obj.get("status") == "success" and title:
-        await append_log_entry_best_effort(
-            operation_type=OperationsLogType.PLAN,
-            title=f"Created plan: {title.strip()}",
-            summary=None,
-            ctx=ctx,
-        )
-
-
-async def _append_plan_complete_log(
-    result_str: str, plan_title: str | None, summary: str | None, ctx: MCPContext | None
-) -> None:
-    from cortex.tools.plans.operations_log import OperationsLogType
-    from cortex.tools.plans.operations_log_hooks import (
-        append_log_entry_best_effort,
-        parse_json_object,
-    )
-
-    result_obj = parse_json_object(result_str)
-    if (
-        result_obj
-        and result_obj.get("status") == "success"
-        and not result_obj.get("idempotent_replay")
-        and plan_title
-    ):
-        await append_log_entry_best_effort(
-            operation_type=OperationsLogType.PLAN,
-            title=f"Completed plan: {plan_title.strip()}",
-            summary=summary.strip() if summary else None,
-            ctx=ctx,
-        )
-
-
 def _coerce_plan_tool_operation(raw: str | None) -> PlanToolOperation | None:
     """Map wire string to :class:`PlanToolOperation`; ``None``/empty defaults to list."""
     if raw is None or raw == "":
@@ -536,7 +493,7 @@ async def _handle_special_plan_operations(
             ctx=ctx,
         )
     if op == PlanToolOperation.COMPLETE:
-        return await _dispatch_complete_with_log(
+        return await _plan_dispatch_complete(
             request.plan_title,
             request.summary,
             request.completion_date,
@@ -579,21 +536,6 @@ async def _handle_register_or_enrich(
     return None
 
 
-async def _dispatch_complete_with_log(
-    plan_title: str | None,
-    summary: str | None,
-    completion_date: str | None,
-    progress_entry: str | None,
-    plan_file_name: str | None,
-    ctx: MCPContext | None,
-) -> str:
-    result_str = await _plan_dispatch_complete(
-        plan_title, summary, completion_date, progress_entry, plan_file_name, ctx
-    )
-    await _append_plan_complete_log(result_str, plan_title, summary, ctx)
-    return result_str
-
-
 async def _plan_dispatch_valid_operation(
     request: _PlanDispatchRequest,
     ctx: MCPContext | None,
@@ -601,7 +543,7 @@ async def _plan_dispatch_valid_operation(
     special_result = await _handle_special_plan_operations(request, ctx)
     if special_result is not None:
         return special_result
-    result_str = await _plan_handle_crud(
+    return await _plan_handle_crud(
         request.operation.value,
         request.plan_title,
         request.content,
@@ -614,9 +556,6 @@ async def _plan_dispatch_valid_operation(
         request.source,
         ctx,
     )
-    if request.operation == PlanToolOperation.CREATE:
-        await _append_plan_create_log(result_str, request.plan_title, ctx)
-    return result_str
 
 
 @mcp.tool(

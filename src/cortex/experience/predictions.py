@@ -93,10 +93,13 @@ def open_predictions(
     project_root: Path, session_id: str, enabled: bool | None = None
 ) -> list[Claim]:
     """Claims recorded since the last grading run. Best-effort; [] on failure."""
-    if not recording_enabled(enabled) or not experience_db_path(project_root).exists():
+    if not recording_enabled(enabled):
         return []
     try:
-        core = _core(project_root)
+        db_path = experience_db_path(project_root)
+        if not db_path.is_file():
+            return []
+        core = ExperienceStoreCore(db_path)
         session = ensure_lineage(core, session_id, PREDICTION_PIPELINE)
         claims: list[Claim] = []
         for node in core.list_nodes(session.id):
@@ -171,10 +174,13 @@ def recent_verdicts(
     enabled: bool | None = None,
 ) -> list[ClaimVerdict]:
     """Most recent graded verdicts, newest marker first. Best-effort."""
-    if not recording_enabled(enabled) or not experience_db_path(project_root).exists():
+    if not recording_enabled(enabled):
         return []
     try:
-        core = _core(project_root)
+        db_path = experience_db_path(project_root)
+        if not db_path.is_file():
+            return []
+        core = ExperienceStoreCore(db_path)
         session = ensure_lineage(core, session_id, PREDICTION_PIPELINE)
         collected: list[ClaimVerdict] = []
         for node in reversed(core.list_nodes(session.id)):

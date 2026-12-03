@@ -283,6 +283,10 @@ def _set_fixture_status(path: Path, status: str) -> None:
 
 async def test_plan_completion_replay_preserves_unrelated_state(tmp_path: Path) -> None:
     async with _acceptance_session(tmp_path) as session:
+        memory = tmp_path / ".cortex/memory-bank"
+        historical_log = memory / "log.md"
+        historical_content = b"# Operations Log\n\nExisting history.\n"
+        _ = historical_log.write_bytes(historical_content)
         slug = "completed-coverage"
         await _create(session, slug, _REQUIRED)
         assert (await _register(session, slug))["status"] == "success"
@@ -294,9 +298,9 @@ async def test_plan_completion_replay_preserves_unrelated_state(tmp_path: Path) 
         _ = unrelated.write_text(_document(unrelated_slug, ""))
         assert (await _register(session, unrelated_slug))["status"] == "success"
         _set_fixture_status(unrelated, "BLOCKED")
-        memory = tmp_path / ".cortex/memory-bank"
-        tracked = (unrelated, memory / "roadmap.md", memory / "log.md")
+        tracked = (unrelated, memory / "roadmap.md", historical_log)
         before = [target.read_bytes() for target in tracked]
+        assert before[-1] == historical_content
 
         replay = await _complete(session, slug)
 

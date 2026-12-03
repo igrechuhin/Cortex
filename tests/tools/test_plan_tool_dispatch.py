@@ -121,11 +121,6 @@ class TestPlanToolSmoke:
                 new_callable=AsyncMock,
                 return_value=tmp_path,
             ),
-            patch(
-                "cortex.tools.plans.operations_log_hooks.resolve_project_root_async",
-                new_callable=AsyncMock,
-                return_value=tmp_path,
-            ),
         ):
             result_str = await plan(
                 operation="create",

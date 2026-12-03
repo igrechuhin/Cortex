@@ -118,6 +118,9 @@ async def _bootstrap_wiki_once_per_root(root: Path) -> None:
                 exc_info=True,
             )
 
+    from cortex.core.runtime_state import migrate_legacy_runtime_state
+
+    await asyncio.to_thread(migrate_legacy_runtime_state, root)
     await asyncio.to_thread(_work)
     wiki_bootstrapped_roots.add(key)
 

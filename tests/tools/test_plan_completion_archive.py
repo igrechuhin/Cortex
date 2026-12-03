@@ -28,18 +28,11 @@ from cortex.tools.plans.register_artifact_graph import (
 
 @contextmanager
 def _patch_root(tmp_path: Path):
-    """Patch all project-root resolvers used by plan/complete/log hooks."""
+    """Patch all project-root resolvers used by plan creation and completion."""
     with ExitStack() as stack:
         _ = stack.enter_context(
             patch(
                 "cortex.tools.plans.completion.resolve_project_root_async",
-                new_callable=AsyncMock,
-                return_value=tmp_path,
-            )
-        )
-        _ = stack.enter_context(
-            patch(
-                "cortex.tools.plans.operations_log_hooks.resolve_project_root_async",
                 new_callable=AsyncMock,
                 return_value=tmp_path,
             )
@@ -513,10 +506,10 @@ class TestPlanToolCompleteSmoke:
         assert "Connected config to runtime." in active_text
 
     @pytest.mark.asyncio
-    async def test_plan_tool_create_appends_operations_log_entry(
+    async def test_plan_tool_create_does_not_create_operations_log(
         self, tmp_path: Path
     ) -> None:
-        """plan(operation='create') appends a parseable operations-log entry."""
+        """Plan creation leaves an absent historical operations log absent."""
         with _patch_root(tmp_path):
             result_str = await plan_tool(
                 operation="create",
@@ -527,16 +520,18 @@ class TestPlanToolCompleteSmoke:
         result = json.loads(result_str)
         assert result["status"] == "success"
         log_path = get_cortex_path(tmp_path, CortexResourceType.MEMORY_BANK) / "log.md"
-        log_text = log_path.read_text(encoding="utf-8")
-        assert "plan | Created plan: Operations log hook test" in log_text
+        assert not log_path.exists()
 
     @pytest.mark.asyncio
-    async def test_plan_tool_complete_appends_operations_log_entry(
+    async def test_plan_tool_complete_preserves_existing_operations_log(
         self, tmp_path: Path
     ) -> None:
-        """plan(operation='complete') appends a parseable operations-log entry."""
+        """Plan completion leaves existing historical operations unchanged."""
         mem = get_cortex_path(tmp_path, CortexResourceType.MEMORY_BANK)
         mem.mkdir(parents=True)
+        log_path = mem / "log.md"
+        original_log = b"# Operations Log\n\nExisting history.\n"
+        _ = log_path.write_bytes(original_log)
         _ = (mem / "roadmap.md").write_text(
             "# Roadmap\n\n## Pending\n\n- **Hook target** - PENDING\n"
         )
@@ -557,9 +552,7 @@ class TestPlanToolCompleteSmoke:
             json.loads(inner_raw) if isinstance(inner_raw, str) else inner_raw
         )
         assert wrapper_result["status"] == "success"
-        log_path = mem / "log.md"
-        log_text = log_path.read_text(encoding="utf-8")
-        assert "plan | Completed plan: Hook target" in log_text
+        assert log_path.read_bytes() == original_log
 
 
 # ---------------------------------------------------------------------------
