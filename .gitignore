@@ -103,6 +103,10 @@ eval_results.json
 /.cortex/wal/tool_invocations.jsonl
 /.cortex/wal/.wal_*
 
+# Preserved local files from older Cortex versions
+/.cortex/temporal.db
+/.cortex/memory-bank/log.md
+
 # Cortex agent sync outputs (generated at MCP startup — do not commit)
 .claude/
 
