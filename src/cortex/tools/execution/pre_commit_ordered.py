@@ -116,14 +116,17 @@ class _InputChanged(ValueError):
 
 
 class _Pass:
-    def __init__(self) -> None:
+    def __init__(self, on_check: Callable[[OrderedCheck], None] | None = None) -> None:
         self.results: dict[str, _Check] = {}
         self.stats = CheckStats(total_errors=0, total_warnings=0)
         self.input_changed = False
         self.coverage_supported = True
+        self.on_check = on_check
 
     def run(self, name: OrderedCheck, run: Callable[[], _Check]) -> None:
         """Record the first failure even when a tool cannot parse its own error."""
+        if self.on_check is not None:
+            self.on_check(name)
         try:
             result = run()
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -337,9 +340,10 @@ def run_ordered_worker_pass(
     mode: OrderedGate,
     resolve: Callable[[str], dict[str, object] | tuple[FrameworkAdapter, str]],
     markdown_lint: _MarkdownLint,
+    on_check: Callable[[OrderedCheck], None] | None = None,
 ) -> tuple[dict[str, object], dict[str, object] | None]:
     """Run every applicable check once and return the exact first failure."""
-    checks = _Pass()
+    checks = _Pass(on_check)
     markdown: dict[str, object] | None = None
 
     def check_markdown() -> CheckResult:
@@ -358,8 +362,7 @@ def run_ordered_worker_pass(
             if mode is OrderedGate.DOCS:
                 checks.run(OrderedCheck.DOCS, lambda: _docs(Path(args.project_root)))
         else:
-            resolved = resolve(args.project_root)
-            if isinstance(resolved, dict):
+            if isinstance(resolved := resolve(args.project_root), dict):
                 return resolved, None
             adapter, language = resolved
             _run_full_pass(checks, adapter, language, args, mode, check_markdown)

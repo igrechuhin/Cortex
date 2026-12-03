@@ -281,7 +281,7 @@ def _prepare_ordered_commit(repo: Path) -> tuple[StagedCandidate, Path]:
     _run_git(repo, "config", "user.name", "Test")
     _run_git(repo, "config", "user.email", "test@example.invalid")
     _run_git(repo, "config", "commit.gpgSign", "false")
-    _ = (repo / ".git" / "info" / "exclude").write_text(".cortex/\n")
+    _ = (repo / ".git" / "info" / "exclude").write_text("/.cortex/.session/\n")
     _ = (repo / "input.swift").write_text("// prepared")
     _run_git(repo, "add", "--", "input.swift")
     for name in RUNTIME_OUTPUTS:
@@ -413,15 +413,19 @@ def _assert_parallel_retry(
             subprocess.check_output(cmd, cwd=repo, text=True, timeout=15)
         )
         duplicate = json.loads(retry.communicate(timeout=15)[0])
-    assert concurrent == duplicate == launched
+    for result in (concurrent, duplicate):
+        assert result["status"] == "running"
+        assert result["job_id"] == launched["job_id"]
+        assert result["preflight_passed"] is True
 
 
-def _release_ordered_suite(repo: Path, outcome: str) -> None:
+def _release_ordered_suite(cmd: list[str], repo: Path, outcome: str) -> None:
     root = repo / ".git"
     deadline = time.monotonic() + 10
     while not (root / "suite-invocations").exists() and time.monotonic() < deadline:
         time.sleep(0.02)
     assert (root / "suite-invocations").exists()
+    assert _call_gate(cmd, repo)["current_check"] == "tests"
     # The triggering interpreter has exited before the suite is allowed to pass.
     for name in RUNTIME_OUTPUTS:
         _ = (repo / name).write_text("runtime output during worker\n")
@@ -480,14 +484,14 @@ def test_ordered_commit_survives_caller_exit(repo: Path, outcome: str) -> None:
     for name in RUNTIME_OUTPUTS:
         _ = (repo / name).write_text("runtime output before launch\n")
     launched = _call_gate(command, repo)
-    assert launched["status"] == "running"
+    assert launched["status"] == "running", launched
     job = launched["job_id"]
     assert isinstance(job, str)
     _write_commit_task(task, candidate, "wrong-job")
     assert _call_gate(command, repo)["status"] == "error"
     _write_commit_task(task, candidate, job)
     _assert_parallel_retry(command, repo, launched)
-    _release_ordered_suite(repo, outcome)
+    _release_ordered_suite(command, repo, outcome)
     result = _poll_ordered_commit(command, repo)
     _assert_ordered_commit_result(repo, candidate, launched, result, outcome)
 

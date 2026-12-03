@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -38,6 +39,11 @@ from cortex.services.language_quality_router import LanguageQualityRouter
 from cortex.tools.execution.pre_commit_descriptive_names import (
     DESCRIPTIVE_NAMES_CHECK,
     check_descriptive_names,
+)
+from cortex.tools.execution.pre_commit_durable_commit import (
+    OrderedCommitRequest,
+    commit_progress,
+    complete_ordered_commit,
 )
 from cortex.tools.execution.pre_commit_helpers_models import (
     CheckStats,
@@ -89,6 +95,7 @@ def write_status(
     quality_gate: bool = False,
     *,
     started_at: float | None = None,
+    current_check: str | None = None,
 ) -> None:
     """Write a running/error status marker atomically."""
     data: dict[str, object] = {
@@ -99,6 +106,8 @@ def write_status(
     }
     if quality_gate:
         data["quality_gate_pending"] = True
+    if current_check is not None:
+        data["current_check"] = current_check
     atomic_write(result_path, data)
 
 
@@ -502,6 +511,15 @@ def _maybe_write_early_exit(
     return False
 
 
+def _ordered_commit_request(args: argparse.Namespace) -> OrderedCommitRequest | None:
+    raw_commit = getattr(args, "authorized_commit", None)
+    if raw_commit is None:
+        return None
+    if args.ordered_gate is not OrderedGate.COMMIT or args.test_filter is not None:
+        raise ValueError("An ordered commit requires unfiltered full verification")
+    return OrderedCommitRequest.model_validate_json(raw_commit)
+
+
 def _run_worker_once(
     args: argparse.Namespace,
     result_path: Path,
@@ -510,23 +528,22 @@ def _run_worker_once(
     quality_gate: bool = False,
 ) -> None:
     """Run checks and write success result; raises on failure."""
-    from cortex.tools.execution.pre_commit_durable_commit import (
-        OrderedCommitRequest,
-        complete_ordered_commit,
-    )
-
     root = Path(args.project_root)
-    raw_commit = getattr(args, "authorized_commit", None)
-    commit = None
-    if raw_commit is not None:
-        if args.ordered_gate is not OrderedGate.COMMIT or args.test_filter is not None:
-            raise ValueError("An ordered commit requires unfiltered full verification")
-        commit = OrderedCommitRequest.model_validate_json(raw_commit)
+    commit = _ordered_commit_request(args)
+    on_check = (
+        commit_progress(result_path, started, pid, quality_gate) if commit else None
+    )
+    if commit is not None and on_check is not None:
+        on_check("candidate")
         commit.check_candidate(root)
     if _maybe_write_early_exit(args, result_path, started, pid, quality_gate):
         return
-    checks_result, markdown_result = _run_worker_checks(args, result_path, quality_gate)
+    checks_result, markdown_result = _run_worker_checks(
+        args, result_path, quality_gate, on_check
+    )
     if commit is not None:
+        if on_check is not None and checks_result.get("success") is True:
+            on_check("git_commit")
         checks_result = complete_ordered_commit(
             root, commit, checks_result, markdown_result, args.coverage_threshold
         )
@@ -562,22 +579,29 @@ def _descriptive_names_failure(check: CheckResult) -> dict[str, object]:
 
 
 def _run_worker_checks(
-    args: argparse.Namespace, result_path: Path, quality_gate: bool
+    args: argparse.Namespace,
+    result_path: Path,
+    quality_gate: bool,
+    on_check: Callable[[str], None] | None = None,
 ) -> tuple[dict[str, object], dict[str, object] | None]:
     """Check names before handing off to either worker dispatch path."""
     ordered = getattr(args, "ordered_gate", None)
     if ordered in (OrderedGate.MARKDOWN, OrderedGate.DOCS) or not (
         quality_gate or isinstance(ordered, OrderedGate)
     ):
-        return _run_worker_checks_after_names(args, result_path, quality_gate)
+        return _run_worker_checks_after_names(args, result_path, quality_gate, on_check)
 
+    if on_check is not None:
+        on_check(DESCRIPTIVE_NAMES_CHECK)
     check = check_descriptive_names(
         Path(args.project_root), staged=ordered == OrderedGate.COMMIT
     )
     if not check.success:
         return _descriptive_names_failure(check), None
 
-    result, markdown = _run_worker_checks_after_names(args, result_path, quality_gate)
+    result, markdown = _run_worker_checks_after_names(
+        args, result_path, quality_gate, on_check
+    )
     if isinstance(checks := result.get("checks_performed"), list):
         result["checks_performed"] = [DESCRIPTIVE_NAMES_CHECK, *checks]
     if isinstance(details := result.get("results"), dict):
@@ -589,7 +613,10 @@ def _run_worker_checks(
 
 
 def _run_worker_checks_after_names(
-    args: argparse.Namespace, result_path: Path, quality_gate: bool
+    args: argparse.Namespace,
+    result_path: Path,
+    quality_gate: bool,
+    on_check: Callable[[str], None] | None = None,
 ) -> tuple[dict[str, object], dict[str, object] | None]:
     """Record verified SwiftPM evidence without altering the ordinary gates."""
     from cortex.tools.execution.pre_commit_test_reuse import (
@@ -601,7 +628,7 @@ def _run_worker_checks_after_names(
     ordered = getattr(args, "ordered_gate", None)
     if isinstance(ordered, OrderedGate):
         return run_ordered_worker_pass(
-            args, ordered, _resolve_ordered_adapter, run_markdown_lint
+            args, ordered, _resolve_ordered_adapter, run_markdown_lint, on_check
         )
     filter_value = getattr(args, "test_filter", None)
     intent = getattr(args, "gate_test_intent", None)

@@ -4,6 +4,8 @@ Ensures the parent repo does not record a gitlink while a submodule has
 uncommitted work or its checkout disagrees with the superproject index.
 """
 
+# cspell:words surrogateescape
+
 from __future__ import annotations
 
 import logging
@@ -370,16 +372,41 @@ GITIGNORED_STAGED_REMEDIATION = (
     "`git restore --staged <path>` before committing."
 )
 
+_LIVE_EXPERIENCE_DB = ".cortex/experience/experience.db"
+
+
+def _ignore_check_candidates(raw_diff: str) -> list[str]:
+    fields = raw_diff.split("\0")
+    return [
+        path
+        for status, path in zip(fields[:-1:2], fields[1:-1:2], strict=True)
+        # AI: Honor existing deliberately tracked exceptions, but an ignored
+        # live database must not enter a new candidate through its legacy index entry.
+        if status == "A" or (status in {"M", "T"} and path == _LIVE_EXPERIENCE_DB)
+    ]
+
+
+def _run_ignore_guard_git(
+    project_root: Path, args: list[str], timeout: float, *, stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(project_root), *args],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        errors="surrogateescape",
+        timeout=timeout,
+        check=False,
+    )
+
 
 def _git_staged_paths(project_root: Path, timeout: float) -> list[str] | None:
-    """Return paths of all files currently in the staging area, or None on error."""
+    """Return staged paths that must respect current ignore rules."""
     try:
-        proc = subprocess.run(
-            ["git", "-C", str(project_root), "diff", "--cached", "--name-only"],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
+        proc = _run_ignore_guard_git(
+            project_root,
+            ["diff", "--cached", "--name-status", "--no-renames", "-z", "--"],
+            timeout,
         )
     except subprocess.TimeoutExpired:
         logger.warning(
@@ -394,7 +421,7 @@ def _git_staged_paths(project_root: Path, timeout: float) -> list[str] | None:
             (proc.stderr or "")[:500],
         )
         return None
-    return [p for p in proc.stdout.splitlines() if p.strip()]
+    return _ignore_check_candidates(proc.stdout)
 
 
 def _git_check_ignore(
@@ -404,13 +431,11 @@ def _git_check_ignore(
     if not paths:
         return []
     try:
-        proc = subprocess.run(
-            ["git", "-C", str(project_root), "check-ignore", "--stdin"],
-            input="\n".join(paths),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
+        proc = _run_ignore_guard_git(
+            project_root,
+            ["check-ignore", "--no-index", "-z", "--stdin"],
+            timeout,
+            stdin="\0".join(paths) + "\0",
         )
     except subprocess.TimeoutExpired:
         logger.warning(
@@ -425,7 +450,7 @@ def _git_check_ignore(
             (proc.stderr or "")[:500],
         )
         return []
-    return [p for p in proc.stdout.splitlines() if p.strip()]
+    return [path for path in proc.stdout.split("\0") if path]
 
 
 def check_staged_gitignored(
@@ -433,7 +458,7 @@ def check_staged_gitignored(
     *,
     timeout: float = 60.0,
 ) -> list[str]:
-    """Return any staged files that are gitignored.
+    """Return ignored additions or staged edits to the ignored live database.
 
     Returns an empty list when the repo has no .git dir, git is unavailable,
     nothing is staged, or no staged file is gitignored.

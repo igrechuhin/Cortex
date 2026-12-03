@@ -31,6 +31,16 @@ Cortex follows MCP semantics: **Resources** are GET-like (read-only, load data i
 
 Contributor and agent workflows should use these **zero-argument** Cortex MCP tools for the quality pipeline. Some MCP client bridges often strip JSON tool parameters, so these tools read optional overrides from pipeline task files written by `pipeline_handoff()` instead of requiring call-time arguments.
 
+The ordered commit workflow uses MCP for the checkpoint, handoff, and final
+verified commit. Cortex MCP does not expose general Git inspection or staging.
+For an explicit commit request, use local Git to inspect and selectively stage
+the authorized candidate. Do not request a second authorization just to prepare
+that candidate; normal host permission controls still apply. Publishing is separate.
+
+An ordered commit with `status: "running"` is still in progress. Once available,
+`current_check` identifies the active check. Continue polling the same `job_id`
+until it reports success or a blocking result; do not start another suite.
+
 | Use case | Tool |
 |----------|------|
 | Phase A (format, lint, types, tests, coverage) | `run_quality_gate()` |

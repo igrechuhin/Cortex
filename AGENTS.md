@@ -4,7 +4,9 @@ Workspace-wide rules for all IDE/AI agents in this repository.
 
 ## Use Cortex MCP (MANDATORY)
 
-This project has a **Cortex MCP server** that provides tools for everything agents need. **Always use Cortex MCP tools instead of reading files or running commands directly.**
+Use **Cortex MCP** for the operations it provides, including checkpoints, pipeline state, memory-bank updates, and quality gates.
+
+An explicit commit request authorizes the local Git preparation that Cortex MCP does not provide: inspect status and diffs, stage the requested paths, and verify the index and tree ID. Use local Git for those steps without requesting a second authorization. Leave the live experience database and memory-bank activity log unstaged unless the user explicitly requests those files. Keep final verification and commit creation in Cortex. Publishing requires separate authorization.
 
 ### Tools (14 — write/execute operations)
 

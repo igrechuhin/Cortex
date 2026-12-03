@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -36,6 +38,8 @@ from cortex.tools.execution.pre_commit_workspace import (
 )
 from cortex.tools.execution.session_paths import session_dir
 from cortex.tools.session.pipeline_handoff_session import get_session_id
+
+logger = logging.getLogger(__name__)
 
 DURABLE_COMMIT_INTENT = "run-ordered-commit"
 
@@ -74,6 +78,28 @@ class OrderedCommitRequest(BaseModel):
             index_hash=candidate.index_hash,
             deadline=self.deadline,
         )
+
+
+def commit_progress(
+    result_path: Path, started: float, pid: int, quality_gate: bool
+) -> Callable[[str], None]:
+    """Report the current check without interrupting the commit on write failure."""
+    from cortex.tools.execution.pre_commit_worker import write_status
+
+    def report_check(name: str) -> None:
+        try:
+            write_status(
+                result_path,
+                "running",
+                pid,
+                quality_gate,
+                started_at=started,
+                current_check=name,
+            )
+        except OSError:
+            logger.warning("Could not report the active commit check: %s", name)
+
+    return report_check
 
 
 def complete_ordered_commit(
@@ -199,5 +225,14 @@ async def _read_commit_status(result_path: Path, job_id: str) -> ModelDict:
         if not isinstance(deadline, (float, int)) or time.time() >= deadline:
             return _error("The reserved ordered commit attempt expired")
     if status in ("reserved", "running"):
-        return {"status": "running", "preflight_passed": False, "job_id": job_id}
+        response: ModelDict = {
+            "status": "running",
+            "preflight_passed": True,
+            "job_id": job_id,
+        }
+        if payload is not None and isinstance(
+            current_check := payload.get("current_check"), str
+        ):
+            response["current_check"] = current_check
+        return response
     return _error("No valid result for the ordered commit attempt")
