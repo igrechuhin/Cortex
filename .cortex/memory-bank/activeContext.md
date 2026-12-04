@@ -3,6 +3,10 @@
 
 **This file records completed work only.** For current status and upcoming work see [roadmap.md](roadmap.md).
 
+## Completed Work (2026-12-04)
+
+- ✅ **Keep Cortex Commit running through authorized phases** - COMPLETE (2026-12-04) - Published commit procedure carries authorized preparation, polling, targeted repair, and bounded rechecks through the same turn. Focused verification passed for packaging, workflow, and native gate.
+
 ## Completed Work (2026-12-03)
 
 - ✅ **Keep Cortex runtime state local and retire the operations log** - COMPLETE (2026-12-03) - Kept project SQLite state outside Git, preserved legacy timeline and experience, and retired Markdown operations-log writes.

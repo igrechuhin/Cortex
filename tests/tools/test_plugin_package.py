@@ -106,6 +106,25 @@ def test_generated_do_skill_fails_closed_on_opaque_agent_handles(
         assert "wait([" not in skill
 
 
+def test_codex_commit_skill_carries_same_turn_continuation(tmp_path: Path) -> None:
+    synapse, wheel, docs = _sources(tmp_path)
+    commit_prompt = Path(__file__).parents[2] / ".cortex/synapse/prompts/commit.md"
+    _ = (synapse / "prompts" / WORKFLOWS["commit"]).write_bytes(
+        commit_prompt.read_bytes()
+    )
+    output = tmp_path / "packages"
+
+    assemble(synapse, wheel, output, docs)
+
+    skill = (output / "codex/plugins/cortex/skills/commit/SKILL.md").read_text()
+    assert "With explicit `all`" in skill
+    assert "default to the staged candidate" in skill
+    assert "without waiting for a user message" in skill
+    assert "Keep polling the existing job" in skill
+    assert "Allow at most three ordered pass attempts" in skill
+    assert "Never substitute a shell commit" in skill
+
+
 @pytest.mark.parametrize("missing", ["wheel_metadata", "prompt", "report_template"])
 def test_incomplete_inputs_leave_no_partial_package(
     tmp_path: Path, missing: str

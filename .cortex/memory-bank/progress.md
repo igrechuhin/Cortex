@@ -1,6 +1,10 @@
 <!-- memory_type: milestone -->
 # Progress Log
 
+## 2026-12-04
+
+- **Keep Cortex Commit running through authorized phases** - COMPLETE. Verified normal commit, reattachment, repaired-candidate retry, and staged-tree refusal in disposable repositories. Live Codex Desktop slash invocation was outside fixture verification.
+
 ## 2026-12-03
 
 - **Keep Cortex runtime state local and retire the operations log** - COMPLETE. Verified SQLite recovery, Swift and Python startup, scoped cleanup, Git fast-forward, and the native ordered commit in temporary fixtures.

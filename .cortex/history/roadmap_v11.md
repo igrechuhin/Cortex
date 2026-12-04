@@ -13,7 +13,7 @@
 
 ## Pending plans (from .cortex/plans)
 
-- **Remediate Project Review Findings: Safety, Rules, Planning, Context, and Verification** - PENDING - Resolve all seven September 8 review findings and the existing quality-gate failures in nine verified steps. Plan: .cortex/plans/project-review-remediation-2026-09-08.md
+- **Keep Cortex Commit running through authorized phases** - PENDING - Continue local commit preparation, polling and bounded repair in one invocation. Plan: .cortex/plans/keep-cortex-commit-running-through-authorized-phases.md
 
 ### Pipeline Infrastructure
 

@@ -330,6 +330,11 @@ def _pass_check(*args, **kwargs):
     return CheckResult(check_type="fixture", success=True, output="fixture check")
 
 
+def _format(*args, **kwargs):
+    failed = Path("input.swift").read_text() == "// needs formatting"
+    return CheckResult(check_type="format", success=not failed, output="fixture format")
+
+
 def _suite(*args, **kwargs):
     with Path(".git/suite-invocations").open("a") as stream:
         stream.write("full suite\n")
@@ -347,8 +352,9 @@ def _suite(*args, **kwargs):
 
 adapter = SimpleNamespace(project_root=Path.cwd(), type_check=_pass_check)
 with ExitStack() as stack:
-    for check in ("_format", "_lint", "_script", "_docs", "execute_structural_quality"):
+    for check in ("_lint", "_script", "_docs", "execute_structural_quality"):
         stack.enter_context(patch.object(ordered, check, _pass_check))
+    stack.enter_context(patch.object(ordered, "_format", _format))
     stack.enter_context(patch.object(ordered, "run_static_parity", lambda root: None))
     stack.enter_context(patch.object(ordered, "run_build_parity", lambda root: None))
     stack.enter_context(patch.object(ordered, "_run_tests", _suite))
@@ -494,6 +500,35 @@ def test_ordered_commit_survives_caller_exit(repo: Path, outcome: str) -> None:
     _release_ordered_suite(command, repo, outcome)
     result = _poll_ordered_commit(command, repo)
     _assert_ordered_commit_result(repo, candidate, launched, result, outcome)
+
+
+@pytest.mark.timeout(45)
+def test_ordered_commit_rechecks_repaired_candidate(repo: Path) -> None:
+    """An early failure can be repaired and rerun through the same gate."""
+    _, task = _prepare_ordered_commit(repo)
+    command = _write_ordered_fixture_scripts(repo)
+    source = repo / "input.swift"
+    _ = source.write_text("// needs formatting")
+    _run_git(repo, "add", "--", source.name)
+    _write_commit_task(task, capture_staged_candidate(repo), None)
+    failed = _poll_ordered_commit(command, repo)
+
+    assert failed["first_blocking_check"] == "format", failed
+    assert "commit_sha" not in failed
+    assert not (repo / ".git" / "suite-invocations").exists()
+
+    _ = source.write_text("// formatted")
+    _run_git(repo, "add", "--", source.name)
+    repaired = capture_staged_candidate(repo)
+    _write_commit_task(task, repaired, None)
+    launched = _call_gate(command, repo)
+
+    assert launched["status"] == "running", launched
+    assert launched["job_id"] != failed["job_id"]
+    _release_ordered_suite(command, repo, "success")
+    _assert_ordered_commit_result(
+        repo, repaired, launched, _poll_ordered_commit(command, repo), "success"
+    )
 
 
 @pytest.mark.parametrize(
