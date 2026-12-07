@@ -49,6 +49,12 @@ from .swift_test_diagnostics import (
     interpret_swift_test_output,
     stderr_tail,
 )
+from .swift_test_instrumented import (
+    InstrumentedSwiftTests,
+    fresh_swift_selection,
+    selected_inventory_count,
+    swift_target_filter,
+)
 from .swift_test_logging import SwiftTestLogRecord, write_swift_test_log
 from .swift_test_process import SwiftTestTimeout, run_timed_swift_test
 from .swift_xcodebuild_mixin import SwiftXcodebuildMixin
@@ -203,24 +209,74 @@ class SwiftAdapter(SwiftXcodebuildMixin, FrameworkAdapter):
             return self._run_xcodebuild_tests(timeout)
         return self._run_tests_with_logging(timeout, coverage_threshold)
 
+    def run_instrumented_selection(
+        self, targets: tuple[str, ...], timeout: int, sources: tuple[str, ...]
+    ) -> InstrumentedSwiftTests | None:
+        """Verify the SwiftPM inventory, then produce fresh selected coverage."""
+        try:
+            expression = swift_target_filter(targets)
+            return self._stock_instrumented_selection(
+                targets, timeout, sources, expression
+            )
+        except SwiftTestTimeout as exc:
+            # AI: An unconfirmed cancellation cannot safely start a full fallback.
+            if exc.verified:
+                return None
+            return InstrumentedSwiftTests(tests=self._timeout_test_result(exc.verified))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+
+    def _stock_instrumented_selection(
+        self,
+        targets: tuple[str, ...],
+        timeout: int,
+        sources: tuple[str, ...],
+        expression: str,
+    ) -> InstrumentedSwiftTests | None:
+        bin_path = self._resolve_swift_bin_path(timeout)
+        if bin_path is None:
+            return None
+        return fresh_swift_selection(
+            self.project_root,
+            bin_path,
+            lambda: self._run_tests_with_logging(
+                timeout, 0.0, expression, instrument_selection=True
+            ),
+            lambda: self._selected_swift_inventory(targets, timeout),
+            targets,
+            sources,
+        )
+
+    def _selected_swift_inventory(self, targets: tuple[str, ...], timeout: int) -> int:
+        # AI: SwiftPM exports coverage only when the test command owns the build.
+        # Discover from the just-built binaries without recompiling or writing profiles.
+        inventory = self._run_swift(
+            ["test", "--enable-code-coverage", "--skip-build", "list"],
+            timeout=timeout,
+            extra_env={**self._swift_test_env(), "LLVM_PROFILE_FILE": os.devnull},
+        )
+        if inventory.returncode:
+            raise ValueError("Cannot verify the selected SwiftPM inventory")
+        return selected_inventory_count(inventory.stdout, targets)
+
     def _run_tests_with_logging(
         self,
         timeout: int | None,
         coverage_threshold: float,
         test_filter: str | None = None,
+        *,
+        instrument_selection: bool = False,
     ) -> TestResult:
         """Execute ``swift test`` and classify its outcome from the output."""
         extra_env = self._swift_test_env()
         # Serialize test cases, not the concurrent tasks created within each test.
         args = swift_test_arguments(test_filter)
+        if instrument_selection:
+            args.insert(1, "--enable-code-coverage")
         argv = ["swift", *args]
         start = time.monotonic()
         try:
-            result = self._run_swift(
-                args,
-                timeout=timeout,
-                extra_env=extra_env,
-            )
+            result = self._run_swift(args, timeout=timeout, extra_env=extra_env)
         except subprocess.TimeoutExpired as exc:
             return self._handle_swift_test_timeout(exc, argv, extra_env, start)
         except Exception as e:

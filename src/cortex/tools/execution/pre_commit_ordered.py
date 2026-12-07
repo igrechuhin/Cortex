@@ -24,7 +24,6 @@ from cortex.services.framework_adapters.selected_checks import (
     check_python_format,
     check_python_lint,
 )
-from cortex.services.framework_adapters.swift_adapter import SwiftAdapter
 from cortex.services.framework_adapters.swift_formatting import run_swift_format
 from cortex.tools.execution.pre_commit_docs_memory_helpers import (
     run_ordered_docs_checks,
@@ -53,6 +52,10 @@ from cortex.tools.execution.pre_commit_preflight_helpers import (
 from cortex.tools.execution.pre_commit_synapse import run_synapse_script
 from cortex.tools.execution.pre_commit_tools_run_helpers import (
     build_pre_commit_response,
+)
+from cortex.tools.execution.swift_commit_tests import (
+    SwiftCommitTests,
+    ordered_coverage_supported,
 )
 
 
@@ -121,6 +124,7 @@ class _Pass:
         self.stats = CheckStats(total_errors=0, total_warnings=0)
         self.input_changed = False
         self.coverage_supported = True
+        self.swift_tests: SwiftCommitTests | None = None
         self.on_check = on_check
 
     def run(self, name: OrderedCheck, run: Callable[[], _Check]) -> None:
@@ -151,7 +155,10 @@ class _Pass:
             and tests.success
             and tests.tests_run > 0
             and not tests.execution_uncertain
+            and (self.swift_tests is None or not self.swift_tests.selected)
         )
+        if self.swift_tests is not None:
+            result.update(self.swift_tests.report())
         if blocker is not None:
             result.update(
                 first_blocking_check=blocker,
@@ -300,11 +307,18 @@ def _candidate_unchanged(root: Path, expected: StagedCandidate) -> CheckResult:
     return _clean(OrderedCheck.CANDIDATE)
 
 
-def _coverage_supported(adapter: FrameworkAdapter, language: str) -> bool:
-    if isinstance(adapter, SwiftAdapter):
-        # AI: Swift's Xcode fallback runs tests without a coverage measurement.
-        return adapter.has_package_swift()
-    return language not in {"csharp", "go", "java", "kotlin", "rust"}
+def _run_ordered_tests(
+    checks: _Pass, adapter: FrameworkAdapter, args: argparse.Namespace
+) -> TestResult:
+    def full() -> TestResult:
+        return _run_tests(adapter, args, args.coverage_threshold)
+
+    return (
+        full()
+        if checks.swift_tests is None
+        or getattr(args, "authorized_commit", None) is None
+        else checks.swift_tests.run(adapter, args.timeout, full)
+    )
 
 
 def _run_full_pass(
@@ -316,7 +330,7 @@ def _run_full_pass(
     markdown: Callable[[], CheckResult],
 ) -> None:
     root = adapter.project_root
-    checks.coverage_supported = _coverage_supported(adapter, language)
+    checks.coverage_supported = ordered_coverage_supported(adapter, language)
     candidate = capture_staged_candidate(root) if mode is OrderedGate.COMMIT else None
     _run_first_checks(checks, adapter, language, mode)
     checks.run(OrderedCheck.MARKDOWN, markdown)
@@ -330,9 +344,9 @@ def _run_full_pass(
         checks.run(
             OrderedCheck.CANDIDATE, lambda: _candidate_unchanged(root, candidate)
         )
-    checks.run(
-        OrderedCheck.TESTS, lambda: _run_tests(adapter, args, args.coverage_threshold)
-    )
+        if language == "swift":
+            checks.swift_tests = SwiftCommitTests(root, candidate)
+    checks.run(OrderedCheck.TESTS, lambda: _run_ordered_tests(checks, adapter, args))
 
 
 def run_ordered_worker_pass(
@@ -379,6 +393,8 @@ def _ordered_report(
     mode: OrderedGate,
 ) -> dict[str, object]:
     result = checks.report(language, blocker)
+    if mode is OrderedGate.COMMIT:
+        result["coverage_supported"] = checks.coverage_supported
     if mode in (OrderedGate.FULL, OrderedGate.ALL):
         result["coverage_threshold"] = args.coverage_threshold
         result["coverage_supported"] = checks.coverage_supported

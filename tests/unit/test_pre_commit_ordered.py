@@ -103,7 +103,7 @@ def record_pass(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MagicMock:
         recorded.patch(monkeypatch)
         monkeypatch.setattr(ordered, "capture_staged_candidate", MagicMock())
         result, _ = ordered.run_ordered_worker_pass(
-            Namespace(project_root=str(tmp_path), coverage_threshold=0.90),
+            Namespace(project_root=str(tmp_path), timeout=300, coverage_threshold=0.90),
             ordered.OrderedGate.COMMIT,
             lambda _: (adapter, language),
             recorded.markdown,

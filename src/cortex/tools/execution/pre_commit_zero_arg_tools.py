@@ -444,7 +444,7 @@ async def _run_final_gate(
         return {
             "status": "error",
             "preflight_passed": False,
-            "error": "Ordered commit requires an unfiltered native MCP session",
+            "error": "Ordered commit requires a native MCP session with worker-selected test scope",
         }
     return await run_durable_commit(
         root,

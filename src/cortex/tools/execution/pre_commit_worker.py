@@ -41,9 +41,12 @@ from cortex.tools.execution.pre_commit_descriptive_names import (
     check_descriptive_names,
 )
 from cortex.tools.execution.pre_commit_durable_commit import (
+    OrderedCommitFinalizationError,
     OrderedCommitRequest,
     commit_progress,
     complete_ordered_commit,
+    finalize_ordered_commit,
+    reusable_ordered_receipt,
 )
 from cortex.tools.execution.pre_commit_helpers_models import (
     CheckStats,
@@ -55,6 +58,7 @@ from cortex.tools.execution.pre_commit_ordered import (
     OrderedGate,
     run_ordered_worker_pass,
 )
+from cortex.tools.execution.pre_commit_ordered_receipt import receipt_path
 from cortex.tools.execution.pre_commit_preflight_helpers import (
     markdown_preflight_passed,
     swift_test_preflight,
@@ -395,6 +399,9 @@ def run_markdown_lint(project_root: str) -> dict[str, object]:
             "error": str(exc),
         }
     md_files = collect_pre_commit_markdown_paths(root)
+    # AI: Relative links can change when archive targets are restored without
+    # changing the Markdown bytes. Cached file results cannot prove those links.
+    cmd = [*cmd, "--no-cache"]
     logger.info("markdown lint rumdl argv=%s md_files=%d", cmd, len(md_files))
     return run_markdownlint_subprocess(root, cmd, md_files)
 
@@ -516,8 +523,14 @@ def _ordered_commit_request(args: argparse.Namespace) -> OrderedCommitRequest | 
     if raw_commit is None:
         return None
     if args.ordered_gate is not OrderedGate.COMMIT or args.test_filter is not None:
-        raise ValueError("An ordered commit requires unfiltered full verification")
-    return OrderedCommitRequest.model_validate_json(raw_commit)
+        raise ValueError("An ordered commit requires the worker-selected test scope")
+    request = OrderedCommitRequest.model_validate_json(raw_commit)
+    if (request.timeout, request.coverage_threshold) != (
+        args.timeout,
+        args.coverage_threshold,
+    ):
+        raise ValueError("The ordered commit verification settings changed")
+    return request
 
 
 def _run_worker_once(
@@ -528,29 +541,70 @@ def _run_worker_once(
     quality_gate: bool = False,
 ) -> None:
     """Run checks and write success result; raises on failure."""
-    root = Path(args.project_root)
     commit = _ordered_commit_request(args)
     on_check = (
         commit_progress(result_path, started, pid, quality_gate) if commit else None
     )
     if commit is not None and on_check is not None:
         on_check("candidate")
-        commit.check_candidate(root)
+        commit.check_candidate(Path(args.project_root))
     if _maybe_write_early_exit(args, result_path, started, pid, quality_gate):
         return
-    checks_result, markdown_result = _run_worker_checks(
-        args, result_path, quality_gate, on_check
-    )
-    if commit is not None:
-        if on_check is not None and checks_result.get("success") is True:
-            on_check("git_commit")
-        checks_result = complete_ordered_commit(
-            root, commit, checks_result, markdown_result, args.coverage_threshold
+    if commit is not None and on_check is not None:
+        checks_result, markdown_result = _run_authorized_commit(
+            args, result_path, commit, on_check
         )
-    _write_success_result(
-        result_path, started, pid, checks_result, markdown_result, quality_gate
-    )
+    else:
+        checks_result, markdown_result = _run_worker_checks(
+            args, result_path, quality_gate
+        )
+    if commit is None or "commit_sha" not in checks_result:
+        _write_success_result(
+            result_path, started, pid, checks_result, markdown_result, quality_gate
+        )
+    else:
+        _publish_commit_result(result_path, started, pid, checks_result, commit)
     logger.info("Worker completed in %.1fs", time.time() - started)
+
+
+def _publish_commit_result(
+    path: Path,
+    started: float,
+    pid: int,
+    result: dict[str, object],
+    commit: OrderedCommitRequest,
+) -> None:
+    try:
+        _write_success_result(path, started, pid, result, None)
+    except OSError as exc:
+        raise OrderedCommitFinalizationError(exc, commit.recovery) from exc
+
+
+def _run_authorized_commit(
+    args: argparse.Namespace,
+    result_path: Path,
+    commit: OrderedCommitRequest,
+    on_check: Callable[[str], None],
+) -> tuple[dict[str, object], dict[str, object] | None]:
+    """Recover only the last step, or run every ordered check again."""
+    root = Path(args.project_root)
+    inputs = commit.observe_inputs(include_products=commit.recovery)
+    if receipt := reusable_ordered_receipt(result_path, commit, inputs):
+        on_check("git_commit")
+        return (
+            finalize_ordered_commit(root, commit, result_path, receipt, reused=True),
+            None,
+        )
+    receipt_path(result_path).unlink(missing_ok=True)
+    checks, markdown = _run_worker_checks(
+        args, result_path, args.quality_gate, on_check
+    )
+    if checks.get("success") is True:
+        on_check("git_commit")
+    completed = complete_ordered_commit(
+        root, commit, result_path, checks, markdown, inputs
+    )
+    return completed, markdown
 
 
 def _resolve_ordered_adapter(
@@ -749,6 +803,11 @@ def _execute_worker(args: argparse.Namespace) -> bool:
                 "completed_at": time.time(),
                 "pid": pid,
                 "error": str(e),
+                **(
+                    {"retry_finalization": True}
+                    if isinstance(e, OrderedCommitFinalizationError) and e.retry_allowed
+                    else {}
+                ),
                 **({"quality_gate_pending": True} if quality_gate else {}),
             },
         )

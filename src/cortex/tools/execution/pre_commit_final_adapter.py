@@ -8,9 +8,8 @@ import subprocess
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from cortex.core.context_logging import MCPContext
 from cortex.core.models import ModelDict
@@ -22,7 +21,6 @@ from cortex.tools.execution.pre_commit_final_parity import run_staged_final_pari
 from cortex.tools.execution.pre_commit_final_ref_guard import commit_verified_tree
 from cortex.tools.execution.pre_commit_final_tree import (
     FinalGateAuthority,
-    FinalSwiftResult,
     StagedCandidate,
     capture_staged_candidate,
 )
@@ -30,7 +28,7 @@ from cortex.tools.execution.pre_commit_final_worker_proof import (
     final_worker_challenge,
     verify_worker_proof,
 )
-from cortex.tools.execution.pre_commit_ordered import OrderedGate, ordered_gate
+from cortex.tools.execution.pre_commit_ordered import ordered_gate
 from cortex.tools.execution.pre_commit_ownership import (
     current_owner,
     envelope_owned,
@@ -38,6 +36,9 @@ from cortex.tools.execution.pre_commit_ownership import (
 )
 from cortex.tools.execution.pre_commit_process import read_result_file
 from cortex.tools.execution.pre_commit_quality_gate_job import quality_gate_job_path
+from cortex.tools.execution.pre_commit_worker_verdict import (
+    parse_worker_verdict as parse_worker_verdict,
+)
 from cortex.tools.execution.session_paths import session_dir
 from cortex.tools.session.pipeline_handoff_session import get_session_id
 
@@ -51,26 +52,6 @@ class _Pipeline(BaseModel):
     session_id: str
     pipeline: str
     phases: dict[str, _Phase]
-
-
-class _TestChecks(BaseModel):
-    model_config = ConfigDict(strict=True)
-    success: bool
-    tests_passed: int
-    tests_failed: int
-    coverage: float | None
-
-
-class _WorkerResult(BaseModel):
-    language: str
-    status: str
-    success: bool
-    results: dict[str, object]
-    checks_performed: list[str]
-    test_filter: str | None = None
-    full_suite_validated: bool | None = None
-    reused_test_evidence: object = None
-    skipped_checks: list[str] = Field(default_factory=list)
 
 
 class _Attempt(BaseModel):
@@ -93,18 +74,6 @@ _GATE_ERRORS = (
     subprocess.SubprocessError,
 )
 _LOCK = asyncio.Lock()
-_REQUIRED = frozenset(
-    {
-        "fix_errors",
-        "quality",
-        "format",
-        "synapse_format",
-        "synapse_lint",
-        "spelling",
-        "type_check",
-        "tests",
-    }
-)
 
 
 def _error(reason: str) -> ModelDict:
@@ -137,45 +106,6 @@ def staged_final_preparation_complete(
         and row.status == status
         and row.phase_status == "completed"
         for name, status in expected.items()
-    )
-
-
-def _verified_checks(result: _WorkerResult) -> bool:
-    required = _REQUIRED
-    if ordered_gate.get() is OrderedGate.COMMIT:
-        if result.full_suite_validated is not True:
-            raise ValueError("The ordered pass did not complete the full suite")
-        required |= {"static_parity", "build_parity", "docs", "markdown", "candidate"}
-    return not result.skipped_checks and required <= set(result.checks_performed)
-
-
-def parse_worker_verdict(
-    payload: dict[str, object], threshold: float, *, standard: bool = False
-) -> FinalSwiftResult:
-    """Translate an untrimmed authenticated full SwiftPM worker verdict."""
-    result = _WorkerResult.model_validate(payload.get("result"))
-    tests = _TestChecks.model_validate(result.results.get("tests"))
-    raw_md = payload.get("markdown_result")
-    md = cast(dict[str, object], raw_md) if isinstance(raw_md, dict) else {}
-    if (
-        md.get("status") != "success"
-        or md.get("files_with_errors") != 0
-        or result.status != "success"
-        or not result.success
-        or (result.language != "swift" and not standard)
-        or not _verified_checks(result)
-    ):
-        raise ValueError("Final Swift worker did not pass every required check")
-    return FinalSwiftResult(
-        checks_passed=tests.success,
-        full_suite=result.test_filter is None
-        and result.full_suite_validated is not False,
-        reused_tests=result.reused_test_evidence is not None,
-        tests_executed=tests.tests_passed + tests.tests_failed,
-        tests_failed=tests.tests_failed,
-        coverage=tests.coverage,
-        coverage_required=not standard,
-        required_coverage=threshold,
     )
 
 

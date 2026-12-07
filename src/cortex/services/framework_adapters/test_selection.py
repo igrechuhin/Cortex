@@ -6,6 +6,15 @@ from .base import TestResult
 from .python_adapter_parsing import extract_failed_test_lines, parse_test_counts
 from .swift_test_diagnostics import SwiftTestOutcome, SwiftTestStatus
 
+_SWIFT_TEST_ID = re.compile(
+    r"[A-Za-z_]\w*\.(?:(?:[^/\s]+/)+[^/\s]+|[^/\s]+\([^/\s]*\))"
+)
+
+
+def is_swift_test_id(value: str) -> bool:
+    """Recognize SwiftPM suite methods and top-level Swift Testing functions."""
+    return _SWIFT_TEST_ID.fullmatch(value) is not None
+
 
 def validate_test_filter(test_filter: object) -> None:
     """Reject empty selections and control characters before subprocess execution."""
