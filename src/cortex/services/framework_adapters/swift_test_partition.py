@@ -178,6 +178,13 @@ class SwiftTestPartition:
         )
         if not ids:
             raise ValueError("There are no selected SwiftPM tests")
+        stale_counts = self._policy.parameter_counts.keys() - self._build.parameterized
+        if stale_counts:
+            raise ValueError(
+                "Stale SwiftPM parameter_counts entries for missing or "
+                + "non-parameterized Swift Testing IDs: "
+                + ", ".join(sorted(stale_counts))
+            )
         if not self._policy.reviewed_ids() <= discovered:
             raise ValueError("The reviewed SwiftPM parallel inventory is stale")
         if self._build.xctest.intersection(self._policy.known_issues or {}):
@@ -237,41 +244,68 @@ class SwiftTestPartition:
         self, output: Path, lanes: SwiftPartitionLanes
     ) -> list[_ProductResult]:
         prefix = "cortex-swift-" + uuid.uuid4().hex[:12]
-        results = (
-            self._run_lane(output / "exclusive", lanes.exclusive, isolated=False)
+        exclusive = (
+            self._prepare_lane(output / "exclusive", lanes.exclusive, isolated=False)
             if lanes.exclusive
-            else []
+            else None
         )
-        if lanes.workers:
-            with ThreadPoolExecutor(max_workers=len(lanes.workers)) as workers:
-                futures = [
-                    workers.submit(
-                        self._run_lane, output / f"{prefix}-{index}", ids, isolated=True
-                    )
-                    for index, ids in enumerate(lanes.workers, start=1)
-                ]
-                errors: list[Exception] = []
-                for future in futures:
-                    try:
-                        results.extend(future.result())
-                    except (
-                        OSError,
-                        ValueError,
-                        SwiftPartitionInterrupted,
-                        subprocess.SubprocessError,
-                    ) as exc:
-                        errors.append(exc)
-                raise_swift_partition_error(errors)
+        workers = [
+            (self._prepare_lane(output / f"{prefix}-{index}", ids, isolated=True), ids)
+            for index, ids in enumerate(lanes.workers, start=1)
+        ]
+        results = self._run_lane(exclusive, lanes.exclusive) if exclusive else []
+        if workers:
+            results.extend(self._run_parallel_workers(workers))
         return results
 
-    def _run_lane(
+    def _prepare_lane(
         self, root: Path, ids: frozenset[str], *, isolated: bool
-    ) -> list[_ProductResult]:
+    ) -> SwiftNativeWorker:
         worker = SwiftNativeWorker.prepare(
             root, self._build.toolchain, isolated=isolated
         )
+        missing = (ids & self._build.parameterized).difference(
+            self._policy.parameter_counts
+        )
+        for binary, included, _ in self._products(missing):
+            env = {**self._env, **worker.env(worker.root / binary.name)}
+            skipped = self._policy.expected_skips(
+                included, self._effective_environment(env)
+            )
+            if required := included - skipped:
+                raise ValueError(
+                    "Missing SwiftPM parameter_counts for runnable Swift Testing IDs: "
+                    + ", ".join(sorted(required))
+                )
+        return worker
+
+    def _run_parallel_workers(
+        self, lanes: list[tuple[SwiftNativeWorker, frozenset[str]]]
+    ) -> list[_ProductResult]:
+        results: list[_ProductResult] = []
+        errors: list[Exception] = []
+        with ThreadPoolExecutor(max_workers=len(lanes)) as workers:
+            futures = [
+                workers.submit(self._run_lane, worker, ids) for worker, ids in lanes
+            ]
+            for future in futures:
+                try:
+                    results.extend(future.result())
+                except (
+                    OSError,
+                    ValueError,
+                    SwiftPartitionInterrupted,
+                    subprocess.SubprocessError,
+                ) as exc:
+                    errors.append(exc)
+            raise_swift_partition_error(errors)
+        return results
+
+    def _run_lane(
+        self, worker: SwiftNativeWorker, ids: frozenset[str]
+    ) -> list[_ProductResult]:
         xctest = self._products(ids, xctest=True)
-        if xctest and isolated:
+        if xctest and worker.policy is not None:
             raise ValueError("XCTest cannot execute in a parallel worker")
         return [
             *(

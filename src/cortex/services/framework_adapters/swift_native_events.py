@@ -6,9 +6,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from cortex.config.swift_parallel_config import is_swift_test_id
+
+SWIFT_EVENT_STREAM_VERSION = "6.4.0"
 
 _SOURCE_LOCATION = re.compile(r"/[^/\r\n]+:\d+:\d+$")
 _PARAMETER_LIFECYCLE = frozenset(
@@ -29,7 +31,7 @@ class _Event(BaseModel):
     kind: str
     test_id: str | None = Field(default=None, alias="testID")
     declaration_id: str | None = Field(default=None, alias="id")
-    is_parameterized: bool | None = Field(default=None, alias="isParameterized")
+    is_parameterized: StrictBool | None = Field(default=None, alias="isParameterized")
     instant: dict[str, float] | None = None
     issue: _Issue | None = None
     messages: tuple[_Message, ...] = ()
@@ -38,6 +40,7 @@ class _Event(BaseModel):
 class _Record(BaseModel):
     kind: str
     payload: _Event
+    version: str | None = None
 
 
 class SwiftNativeCases(BaseModel):
@@ -201,6 +204,32 @@ class _RunEvents:
                 raise ValueError(f"Swift Testing skipped an unexpected suite: {suite}")
             skipped.update(cases)
         return frozenset(skipped)
+
+
+def swift_discovery_parameters(path: Path, expected: frozenset[str]) -> frozenset[str]:
+    """Read exact declaration metadata produced by Swift Testing list mode."""
+    declarations = _ParameterEvents()
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            record = _Record.model_validate_json(line)
+            if (
+                record.version != SWIFT_EVENT_STREAM_VERSION
+                or record.kind != "test"
+                or record.payload.kind not in ("suite", "function")
+            ):
+                raise ValueError("Unsupported Swift Testing discovery record")
+            declarations.record_declaration(record.payload)
+    actual = frozenset(declarations.declared)
+    if expected != actual:
+        missing = ", ".join(sorted(expected - actual))
+        unexpected = ", ".join(sorted(actual - expected))
+        raise ValueError(
+            "Swift Testing declarations differ from native test IDs; "
+            + f"missing: {missing or 'none'}; unexpected: {unexpected or 'none'}"
+        )
+    return frozenset(
+        case for case, has_cases in declarations.declared.items() if has_cases
+    )
 
 
 def verify_swift_events(

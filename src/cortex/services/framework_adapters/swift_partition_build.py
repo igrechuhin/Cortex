@@ -11,7 +11,7 @@ from pathlib import Path
 from .swift_native_runner import (
     SwiftNativeCommand,
     SwiftNativeToolchain,
-    discover_native_test_ids,
+    discover_native_inventory,
 )
 from .swift_test_instrumented import swift_test_inventory
 from .swift_xctest_native import is_native_xctest_id
@@ -36,6 +36,7 @@ class SwiftPartitionBuild:
     binaries: dict[str, Path]
     discovered: frozenset[str]
     build_seconds: float
+    parameterized: frozenset[str]
     xctest: frozenset[str] = frozenset()
 
 
@@ -72,10 +73,12 @@ def prepare_swift_partition(
     if not bin_path.is_relative_to(root.resolve() / ".build") or not bin_path.is_dir():
         raise ValueError("Unsupported SwiftPM binary directory")
     standard, xctest = discover_swiftpm_inventory(swift, timeout, prepare_env)
-    binaries = _discover_bundles(
+    binaries, parameterized = _discover_bundles(
         root, bin_path, toolchain, standard, xctest, prepare_env, timeout, launch
     )
-    return SwiftPartitionBuild(toolchain, binaries, standard, build_seconds, xctest)
+    return SwiftPartitionBuild(
+        toolchain, binaries, standard, build_seconds, parameterized, xctest
+    )
 
 
 def discover_swiftpm_inventory(
@@ -103,9 +106,10 @@ def _discover_bundles(  # noqa: PLR0913
     env: dict[str, str],
     timeout: int,
     launch: SwiftNativeCommand | None,
-) -> dict[str, Path]:
+) -> tuple[dict[str, Path], frozenset[str]]:
     swift_only = standard - xctest
     binaries: dict[str, Path] = {}
+    parameterized: set[str] = set()
     for product in sorted({case.partition(".")[0] for case in standard}):
         binary = bin_path / f"{product}.xctest" / "Contents" / "MacOS" / product
         if binary.resolve() != binary or not binary.is_file():
@@ -114,12 +118,13 @@ def _discover_bundles(  # noqa: PLR0913
             case for case in swift_only if case.startswith(product + ".")
         )
         if expected:
-            actual = discover_native_test_ids(
+            actual = discover_native_inventory(
                 toolchain, root, binary, env, timeout, launch
             )
-            if actual != expected:
+            if actual.ids != expected:
                 raise ValueError(
                     f"Native Swift Testing inventory differs for {product}"
                 )
+            parameterized.update(actual.parameterized)
         binaries[product] = binary
-    return binaries
+    return binaries, frozenset(parameterized)

@@ -10,8 +10,13 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from .swift_native_events import SwiftPartitionEvidenceError
+from .swift_native_events import (
+    SWIFT_EVENT_STREAM_VERSION,
+    SwiftPartitionEvidenceError,
+    swift_discovery_parameters,
+)
 from .swift_test_instrumented import swift_test_inventory
 from .swift_test_process import SwiftTestTimeout, run_timed_swift_test
 
@@ -83,7 +88,7 @@ class SwiftNativeToolchain:
             "--event-stream-output-path",
             str(events),
             "--event-stream-version",
-            "6.4.0",
+            SWIFT_EVENT_STREAM_VERSION,
         ]
 
 
@@ -176,20 +181,40 @@ SwiftNativeCommand = Callable[
 ]
 
 
-def discover_native_test_ids(
+@dataclass(frozen=True)
+class SwiftNativeInventory:
+    """Associate native IDs with parameter flags from body-free discovery."""
+
+    ids: frozenset[str]
+    parameterized: frozenset[str]
+
+
+def discover_native_inventory(
     toolchain: SwiftNativeToolchain,
     root: Path,
     binary: Path,
     env: dict[str, str],
     timeout: int,
     launch: SwiftNativeCommand | None = None,
-) -> frozenset[str]:
-    """List exact Swift Testing declarations without running test bodies."""
-    argv = [*toolchain.arguments(toolchain.helper, binary), "--list-tests"]
-    result = (launch or run_swift_native)(root, argv, timeout, env)
-    if result.returncode:
-        raise ValueError(f"Native SwiftPM discovery failed for {binary.name}")
-    return swift_test_inventory(result.stdout.decode())
+) -> SwiftNativeInventory:
+    """List exact IDs and cross-check the Swift Testing declaration records."""
+    with TemporaryDirectory(prefix="cortex-swift-discovery-") as directory:
+        events = Path(directory).resolve() / "declarations.jsonl"
+        argv = [
+            *toolchain.arguments(toolchain.helper, binary),
+            "--list-tests",
+            "--event-stream-output-path",
+            str(events),
+            "--event-stream-version",
+            SWIFT_EVENT_STREAM_VERSION,
+        ]
+        result = (launch or run_swift_native)(root, argv, timeout, env)
+        if result.returncode:
+            raise ValueError(f"Native SwiftPM discovery failed for {binary.name}")
+        if not events.is_file():
+            raise ValueError(f"Missing Swift Testing declarations for {binary.name}")
+        ids = swift_test_inventory(result.stdout.decode())
+        return SwiftNativeInventory(ids, swift_discovery_parameters(events, ids))
 
 
 def swift_native_selection(
