@@ -25,6 +25,8 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
+from .python_adapter_parsing import build_test_errors
+
 # ---------------------------------------------------------------------------
 # Output-based success markers
 # ---------------------------------------------------------------------------
@@ -324,3 +326,40 @@ def build_swift_test_harness_errors(
         if tail_lines:
             return [prefix + " — " + " | ".join(tail_lines)]
     return [prefix]
+
+
+def build_swift_test_errors(  # noqa: PLR0913
+    actual_ok: bool,
+    coverage: float | None,
+    coverage_threshold: float,
+    tests_ok: bool,
+    failed: int,
+    output: str,
+    returncode: int,
+    stderr_tail_text: str,
+    outcome: SwiftTestOutcome | None = None,
+) -> list[str]:
+    """Build test-phase error list, promoting harness failures over generic text.
+
+    When ``swift test`` exits non-zero AND :func:`interpret_swift_test_output`
+    classifies the run as anything other than PASSED, surface the
+    classified diagnostic (linker failure, compile error, post-run signal,
+    unknown harness failure) so fix-path subagents can route accurately;
+    compile failures attach the captured ``error:`` lines as context.
+    When outcome is PASSED, the gate should consider the tests green —
+    any non-zero returncode is a post-run harness quirk, not a test
+    failure.
+    """
+    errors = build_test_errors(actual_ok, coverage, coverage_threshold)
+    if tests_ok:
+        return errors
+    if outcome is not None:
+        tail = [s.strip() for s in stderr_tail_text.splitlines()[-5:] if s.strip()]
+        message = outcome.diagnostic
+        details = list(outcome.compiler_errors) or tail
+        if details:
+            message = f"{message} — {' | '.join(details)}"
+        return [message]
+    if failed == 0:
+        return build_swift_test_harness_errors(output, returncode, stderr_tail_text)
+    return errors

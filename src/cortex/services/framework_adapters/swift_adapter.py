@@ -7,6 +7,7 @@ swift build/test; Xcode falls back to xcodebuild.
 
 import logging
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -15,6 +16,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from cortex.config.swift_coverage_config import load_swift_coverage_config
+from cortex.config.swift_parallel_config import (
+    SwiftProtectedRunConfig,
+    load_swift_parallel_config,
+)
 from cortex.config.swift_test_config import load_swift_test_config
 from cortex.services.language_detector import LanguageDetector, LanguageInfo
 
@@ -25,7 +30,7 @@ from .base import (
     ProgressCallback,
     TestResult,
 )
-from .python_adapter_parsing import build_test_errors, coverage_accept_and_warning
+from .python_adapter_parsing import coverage_accept_and_warning
 from .swift_coverage import (
     FileCoverageEntry,
     build_coverage_gaps,
@@ -41,10 +46,17 @@ from .swift_coverage import (
     read_swift_codecov_json_per_file,
 )
 from .swift_formatting import run_swift_format
+from .swift_native_events import SwiftPartitionEvidenceError
+from .swift_native_runner import (
+    SwiftPartitionInterrupted,
+    SwiftPartitionTestFailure,
+)
+from .swift_partition_build import prepare_swift_partition
+from .swift_protected_run import SwiftProtectedRun
 from .swift_test_diagnostics import (
     SwiftTestOutcome,
     SwiftTestStatus,
-    build_swift_test_harness_errors,
+    build_swift_test_errors,
     extract_swift_test_counts,
     interpret_swift_test_output,
     stderr_tail,
@@ -56,6 +68,11 @@ from .swift_test_instrumented import (
     swift_target_filter,
 )
 from .swift_test_logging import SwiftTestLogRecord, write_swift_test_log
+from .swift_test_partition import (
+    SwiftPartitionResult,
+    SwiftTestPartition,
+    partition_test_result,
+)
 from .swift_test_process import SwiftTestTimeout, run_timed_swift_test
 from .swift_xcodebuild_mixin import SwiftXcodebuildMixin
 from .test_selection import (
@@ -207,6 +224,9 @@ class SwiftAdapter(SwiftXcodebuildMixin, FrameworkAdapter):
             )
         if not self.has_package_swift():
             return self._run_xcodebuild_tests(timeout)
+        partition = self._run_partition(timeout or 900)
+        if partition is not None:
+            return partition_test_result(partition, coverage_threshold)
         return self._run_tests_with_logging(timeout, coverage_threshold)
 
     def run_instrumented_selection(
@@ -215,6 +235,16 @@ class SwiftAdapter(SwiftXcodebuildMixin, FrameworkAdapter):
         """Verify the SwiftPM inventory, then produce fresh selected coverage."""
         try:
             expression = swift_target_filter(targets)
+            partition = self._run_partition(timeout, targets, sources)
+            if partition is not None:
+                return InstrumentedSwiftTests(
+                    tests=partition_test_result(partition, 0.0),
+                    coverage_views=(
+                        partition.views
+                        if isinstance(partition, SwiftPartitionResult)
+                        else None
+                    ),
+                )
             return self._stock_instrumented_selection(
                 targets, timeout, sources, expression
             )
@@ -258,6 +288,71 @@ class SwiftAdapter(SwiftXcodebuildMixin, FrameworkAdapter):
         if inventory.returncode:
             raise ValueError("Cannot verify the selected SwiftPM inventory")
         return selected_inventory_count(inventory.stdout, targets)
+
+    def _prepare_partition(
+        self, timeout: int
+    ) -> SwiftTestPartition | TestResult | None:
+        if sys.platform != "darwin" or platform.machine() != "arm64":
+            return None
+        try:
+            policy = load_swift_parallel_config(self.project_root)
+            if policy is None:
+                return None
+            env = self._swift_test_env()
+            protected = self._protected_run(policy.protected_run)
+            build = prepare_swift_partition(
+                self.project_root,
+                protected.swift if protected is not None else self._run_swift,
+                timeout,
+                env,
+                atomic_coverage=policy.atomic_coverage,
+                launch=protected.native if protected is not None else None,
+            )
+            return SwiftTestPartition(
+                self.project_root, build, policy, env, timeout, protected
+            )
+        except SwiftTestTimeout as exc:
+            return self._timeout_test_result(exc.verified)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            # AI: An opt-in failure must never start SwiftPM outside the requested protection.
+            return self._error_test_result(
+                f"Cannot prepare the SwiftPM partition: {exc}"
+            )
+
+    def _protected_run(
+        self, config: SwiftProtectedRunConfig | None
+    ) -> SwiftProtectedRun | None:
+        return (
+            SwiftProtectedRun.prepare(self.project_root, config)
+            if config is not None
+            else None
+        )
+
+    def _run_partition(
+        self,
+        timeout: int,
+        targets: tuple[str, ...] | None = None,
+        sources: tuple[str, ...] = (),
+    ) -> SwiftPartitionResult | TestResult | None:
+        run = self._prepare_partition(timeout)
+        if not isinstance(run, SwiftTestPartition):
+            return run
+        try:
+            return run.run(targets, sources, self._swift_cov_extra_filename_re)
+        except SwiftTestTimeout as exc:
+            return self._timeout_test_result(exc.verified)
+        except SwiftPartitionEvidenceError as exc:
+            if targets is not None:
+                raise
+            return self._error_test_result(str(exc))
+        except SwiftPartitionInterrupted as exc:
+            return self._error_test_result(str(exc)).with_process_returncode(-1)
+        except SwiftPartitionTestFailure as exc:
+            return self._make_test_result(
+                exc.passed, exc.failed, False, None, [], [], str(exc), [str(exc)], []
+            )
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            return self._error_test_result(str(exc))
 
     def _run_tests_with_logging(
         self,
@@ -562,7 +657,7 @@ class SwiftAdapter(SwiftXcodebuildMixin, FrameworkAdapter):
         actual_ok, coverage, warnings, per_file = self._coverage_gate_outcome(
             tests_ok, timeout, coverage_threshold, outcome
         )
-        errors = self._build_swift_test_errors(
+        errors = build_swift_test_errors(
             actual_ok,
             coverage,
             coverage_threshold,
@@ -624,43 +719,6 @@ class SwiftAdapter(SwiftXcodebuildMixin, FrameworkAdapter):
             errors=errors,
             warnings=warnings,
         )
-
-    @staticmethod
-    def _build_swift_test_errors(  # noqa: PLR0913
-        actual_ok: bool,
-        coverage: float | None,
-        coverage_threshold: float,
-        tests_ok: bool,
-        failed: int,
-        output: str,
-        returncode: int,
-        stderr_tail_text: str,
-        outcome: SwiftTestOutcome | None = None,
-    ) -> list[str]:
-        """Build test-phase error list, promoting harness failures over generic text.
-
-        When ``swift test`` exits non-zero AND :func:`interpret_swift_test_output`
-        classifies the run as anything other than PASSED, surface the
-        classified diagnostic (linker failure, compile error, post-run signal,
-        unknown harness failure) so fix-path subagents can route accurately;
-        compile failures attach the captured ``error:`` lines as context.
-        When outcome is PASSED, the gate should consider the tests green —
-        any non-zero returncode is a post-run harness quirk, not a test
-        failure.
-        """
-        errors = build_test_errors(actual_ok, coverage, coverage_threshold)
-        if tests_ok:
-            return errors
-        if outcome is not None:
-            tail = [s.strip() for s in stderr_tail_text.splitlines()[-5:] if s.strip()]
-            message = outcome.diagnostic
-            details = list(outcome.compiler_errors) or tail
-            if details:
-                message = f"{message} — {' | '.join(details)}"
-            return [message]
-        if failed == 0:
-            return build_swift_test_harness_errors(output, returncode, stderr_tail_text)
-        return errors
 
     @staticmethod
     def _build_coverage_gaps(
