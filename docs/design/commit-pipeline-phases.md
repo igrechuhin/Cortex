@@ -24,6 +24,30 @@ or test failures) before touching documentation or making commits.
 **Pre-requisite**: Rules must be loaded (via `rules()` MCP tool or
 direct file read) before any code-modifying step runs.
 
+### SwiftPM tests in ordered Commit
+
+The ordered worker uses the exact staged tree and the SwiftPM dependency
+graph to select affected test targets when it can establish the impact.
+Every selected test must pass. Fresh LLVM coverage must cover at least
+95% of the new and changed executable production lines. A verified empty
+set meets this requirement. A measured result below 95% blocks the commit
+and reports the uncovered file paths and line numbers.
+
+When the worker cannot establish which tests are affected or measure fresh
+changed-line coverage, it requires the full suite. The default full-suite
+threshold is 90% project-wide line coverage.
+
+On Apple Silicon, projects can opt into the protected partitioned runner.
+It builds the instrumented test binaries once. It runs only cases reviewed
+for worker isolation in parallel, keeps the rest in an exclusive queue,
+verifies the test inventory and outcomes, and merges fresh LLVM profiles.
+Wrapped LLVM counters invalidate partitioned coverage. A failure preparing
+the opted-in runner blocks the check. Other SwiftPM projects use the
+standard runner.
+
+Build Parity and staged-tree verification apply to both test scopes. The
+worker reports the scope and coverage with its verdict.
+
 ### Phase A — Steps Included
 
 | Step | Name | Agent | Description |
