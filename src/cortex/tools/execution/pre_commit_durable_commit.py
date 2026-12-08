@@ -18,6 +18,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from cortex.core.execution_env import ExecutionEnvironment
 from cortex.core.models import ModelDict
+from cortex.tools.execution.pre_commit_documentation import (
+    DOCUMENTATION_ONLY,
+    DocumentationCommitVerdict,
+    documentation_commit_paths,
+)
 from cortex.tools.execution.pre_commit_final_adapter import (
     staged_final_preparation_complete,
 )
@@ -161,8 +166,15 @@ def complete_ordered_commit(
     """Accept only a complete green pass and record what it checked before Git."""
     if checks.get("success") is not True:
         return checks
+    paths = (
+        documentation_commit_paths(root, request.candidate)
+        if checks.get("commit_scope") == DOCUMENTATION_ONLY
+        else ()
+    )
     verdict = parse_ordered_worker_verdict(
-        {"result": checks, "markdown_result": markdown}, request.coverage_threshold
+        {"result": checks, "markdown_result": markdown},
+        request.coverage_threshold,
+        documentation_paths=paths,
     )
     if not verdict.passed():
         raise ValueError("The ordered commit checks did not pass")
@@ -172,15 +184,12 @@ def complete_ordered_commit(
         if inputs.sources != initial_inputs.sources:
             inputs = None
     receipt = _verified_receipt(request, verdict, inputs)
-    selection = verdict if isinstance(verdict, SwiftSelectionVerdict) else None
-    return finalize_ordered_commit(
-        root, request, result_path, receipt, selection=selection
-    )
+    return finalize_ordered_commit(root, request, result_path, receipt, verdict=verdict)
 
 
 def _verified_receipt(
     request: OrderedCommitRequest,
-    verdict: FinalSwiftResult | SwiftSelectionVerdict,
+    verdict: FinalSwiftResult | SwiftSelectionVerdict | DocumentationCommitVerdict,
     inputs: CommitInputs | None,
 ) -> OrderedCommitReceipt | None:
     if request.run_id is None:
@@ -209,6 +218,12 @@ def reusable_ordered_receipt(
         and receipt.matches(request.run_id, request.message, request.candidate.tree)
         and receipt.permits_retry(request.candidate, inputs)
     ):
+        verdict = receipt.verdict
+        if isinstance(verdict, DocumentationCommitVerdict) and (
+            documentation_commit_paths(Path(request.candidate.root), request.candidate)
+            != verdict.documentation_paths
+        ):
+            return None
         return receipt
     return None
 
@@ -220,7 +235,9 @@ def finalize_ordered_commit(
     receipt: OrderedCommitReceipt | None,
     *,
     reused: bool = False,
-    selection: SwiftSelectionVerdict | None = None,
+    verdict: (
+        FinalSwiftResult | SwiftSelectionVerdict | DocumentationCommitVerdict | None
+    ) = None,
 ) -> dict[str, object]:
     """Keep Git's ordinary hook and exact reference-transaction guards on retry."""
     if receipt is not None and not reused:
@@ -239,9 +256,8 @@ def finalize_ordered_commit(
             )
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise OrderedCommitFinalizationError(exc, request.recovery) from exc
-    if receipt is not None and isinstance(receipt.verdict, SwiftSelectionVerdict):
-        selection = receipt.verdict
-    return committed_result(request.candidate, sha, reused=reused, selection=selection)
+    checked = receipt.verdict if receipt is not None else verdict
+    return committed_result(request.candidate, sha, reused=reused, verdict=checked)
 
 
 def committed_result(
@@ -249,14 +265,21 @@ def committed_result(
     sha: str,
     *,
     reused: bool = False,
-    selection: SwiftSelectionVerdict | None = None,
+    verdict: (
+        FinalSwiftResult | SwiftSelectionVerdict | DocumentationCommitVerdict | None
+    ) = None,
 ) -> dict[str, object]:
     """Report verified Git success with the original candidate tree."""
+    selection = verdict if isinstance(verdict, SwiftSelectionVerdict) else None
+    documentation = (
+        verdict.report() if isinstance(verdict, DocumentationCommitVerdict) else {}
+    )
     return {
         "status": "success",
         "commit_sha": sha,
         "committed_tree": candidate.tree,
         "full_suite_validated": selection is None,
+        **documentation,
         "reused_ordered_verification": reused,
         **(
             {
@@ -422,11 +445,11 @@ def _recover_report(job: _OrderedCommitJob) -> ModelDict | None:
                 "Git reported a completed commit whose object cannot be verified"
             )
         return None
-    selection = (
-        receipt.verdict if isinstance(receipt.verdict, SwiftSelectionVerdict) else None
-    )
     report = committed_result(
-        receipt.candidate, sha, reused=receipt.reused_verification, selection=selection
+        receipt.candidate,
+        sha,
+        reused=receipt.reused_verification,
+        verdict=receipt.verdict,
     )
     return {
         **cast(ModelDict, report),

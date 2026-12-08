@@ -24,6 +24,7 @@ from cortex.core.path_resolver import (
     get_cortex_path,
 )
 from cortex.core.quality_gate_config import SwiftTestOutput
+from cortex.tools.execution.pre_commit_documentation import DocumentationCommitVerdict
 from cortex.tools.execution.pre_commit_final_tree import (
     FinalSwiftResult,
     StagedCandidate,
@@ -98,7 +99,7 @@ class OrderedCommitReceipt(BaseModel):
     message_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     verified_at: float = Field(gt=0, allow_inf_nan=False)
     inputs: CommitInputs | None
-    verdict: FinalSwiftResult | SwiftSelectionVerdict
+    verdict: FinalSwiftResult | SwiftSelectionVerdict | DocumentationCommitVerdict
     transaction: str = Field(pattern=r"^[0-9a-f]{32}$")
     commit_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40,64}$")
     reused_verification: bool = False

@@ -64,9 +64,10 @@ with ExitStack() as stack:
     stack.enter_context(patch.object(worker, "check_descriptive_names", green))
     stack.enter_context(patch.object(worker, "_resolve_ordered_adapter",
                                      return_value=(adapter, "python")))
-    stack.enter_context(patch.object(worker, "run_markdown_lint",
-                                     return_value={"files_with_errors": 0}))
     scenario = os.environ["CORTEX_TEST_COMMIT_RECOVERY"]
+    if scenario != "real-markdown":
+        stack.enter_context(patch.object(worker, "run_markdown_lint",
+                                         return_value={"files_with_errors": 0}))
     if scenario == "report-failure":
         stack.enter_context(patch.object(worker, "_write_success_result", report))
     if scenario == "receipt-update-failure":
@@ -297,3 +298,62 @@ async def test_ordered_commit_retry_stops_after_second_git_failure(
     assert (await _gate()).get("status") == "error"
     assert _git(root, "rev-list", "--count", "HEAD") == "1"
     _assert_suite_count(root, 1)
+
+
+@pytest.mark.parametrize("scenario", ["docs", "invalid_markdown", "mixed"])
+async def test_ordered_commit_classifies_and_checks_staged_documentation(
+    prepared: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+) -> None:
+    root, task = prepared
+    if scenario != "mixed":
+        _ = _git(
+            root, "restore", "--source=HEAD", "--staged", "--worktree", "source.py"
+        )
+    plan, roadmap = _stage_documentation(root, broken=scenario == "invalid_markdown")
+    _write_task(root, task)
+    tree = _git(root, "write-tree")
+    parent = _git(root, "rev-parse", "HEAD")
+    monkeypatch.setenv("CORTEX_TEST_COMMIT_RECOVERY", "real-markdown")
+
+    result = await _poll()
+
+    if scenario == "invalid_markdown":
+        assert result["first_blocking_check"] == "markdown", result
+        assert _git(root, "rev-parse", "HEAD") == parent
+        assert not (root / ".git" / "suites").exists()
+        return
+    assert result.get("commit_sha") == _git(root, "rev-parse", "HEAD"), result
+    assert result.get("committed_tree") == tree
+    if scenario == "mixed":
+        assert result["full_suite_validated"] is True
+        _assert_suite_count(root, 1)
+    else:
+        _assert_documentation_commit(result, root, [roadmap, plan])
+
+
+def _assert_documentation_commit(
+    result: ModelDict, root: Path, paths: list[str]
+) -> None:
+    assert result["commit_scope"] == "documentation_only"
+    assert result["documentation_paths"] == paths
+    assert result["coverage_scope"] == result["test_scope"] == "not_applicable"
+    assert result["full_suite_validated"] is False
+    assert not (root / ".git" / "suites").exists()
+
+
+def _stage_documentation(root: Path, *, broken: bool) -> tuple[str, str]:
+    plan = ".cortex/plans/documentation-fixture.md"
+    roadmap = ".cortex/memory-bank/roadmap.md"
+    for name in (plan, roadmap):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+    suffix = "\n# Disallowed second heading\n" if broken else ""
+    _ = (root / plan).write_text(
+        "---\ntitle: Documentation fixture\nstatus: PENDING\n---\n\n## Goal\n" + suffix
+    )
+    _ = (root / roadmap).write_text(
+        f"<!-- memory_type: roadmap -->\n# Roadmap\n\n- Plan: {plan}\n"
+    )
+    _ = _git(root, "add", plan, roadmap)
+    return plan, roadmap

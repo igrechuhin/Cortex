@@ -36,9 +36,14 @@ from cortex.services.framework_adapters.base import (
 )
 from cortex.services.language_detector import LanguageInfo
 from cortex.services.language_quality_router import LanguageQualityRouter
+from cortex.tools.execution import pre_commit_test_reuse
 from cortex.tools.execution.pre_commit_descriptive_names import (
     DESCRIPTIVE_NAMES_CHECK,
     check_descriptive_names,
+)
+from cortex.tools.execution.pre_commit_documentation import (
+    DocumentationCommitVerdict,
+    documentation_commit_paths,
 )
 from cortex.tools.execution.pre_commit_durable_commit import (
     OrderedCommitFinalizationError,
@@ -56,7 +61,7 @@ from cortex.tools.execution.pre_commit_helpers_models import (
 from cortex.tools.execution.pre_commit_markdown_tool import MarkdownToolError
 from cortex.tools.execution.pre_commit_ordered import (
     OrderedGate,
-    run_ordered_worker_pass,
+    run_ordered_worker_checks,
 )
 from cortex.tools.execution.pre_commit_ordered_receipt import receipt_path
 from cortex.tools.execution.pre_commit_preflight_helpers import (
@@ -387,7 +392,9 @@ def run_markdownlint_subprocess(
     }
 
 
-def run_markdown_lint(project_root: str) -> dict[str, object]:
+def run_markdown_lint(
+    project_root: str, *, required_paths: tuple[str, ...] = ()
+) -> dict[str, object]:
     """Run rumdl in check-only mode, return result dict."""
     root = Path(project_root).resolve()
     try:
@@ -399,6 +406,8 @@ def run_markdown_lint(project_root: str) -> dict[str, object]:
             "error": str(exc),
         }
     md_files = collect_pre_commit_markdown_paths(root)
+    if {str(root / path) for path in required_paths}.difference(md_files):
+        raise ValueError("The owned Markdown scope omits staged documentation")
     # AI: Relative links can change when archive targets are restored without
     # changing the Markdown bytes. Cached file results cannot prove those links.
     cmd = [*cmd, "--no-cache"]
@@ -596,8 +605,12 @@ def _run_authorized_commit(
             None,
         )
     receipt_path(result_path).unlink(missing_ok=True)
+    paths = documentation_commit_paths(root, commit.candidate)
+    documentation = (
+        DocumentationCommitVerdict(documentation_paths=paths) if paths else None
+    )
     checks, markdown = _run_worker_checks(
-        args, result_path, args.quality_gate, on_check
+        args, result_path, args.quality_gate, on_check, documentation=documentation
     )
     if checks.get("success") is True:
         on_check("git_commit")
@@ -637,6 +650,8 @@ def _run_worker_checks(
     result_path: Path,
     quality_gate: bool,
     on_check: Callable[[str], None] | None = None,
+    *,
+    documentation: DocumentationCommitVerdict | None = None,
 ) -> tuple[dict[str, object], dict[str, object] | None]:
     """Check names before handing off to either worker dispatch path."""
     ordered = getattr(args, "ordered_gate", None)
@@ -654,7 +669,7 @@ def _run_worker_checks(
         return _descriptive_names_failure(check), None
 
     result, markdown = _run_worker_checks_after_names(
-        args, result_path, quality_gate, on_check
+        args, result_path, quality_gate, on_check, documentation=documentation
     )
     if isinstance(checks := result.get("checks_performed"), list):
         result["checks_performed"] = [DESCRIPTIVE_NAMES_CHECK, *checks]
@@ -671,30 +686,26 @@ def _run_worker_checks_after_names(
     result_path: Path,
     quality_gate: bool,
     on_check: Callable[[str], None] | None = None,
+    *,
+    documentation: DocumentationCommitVerdict | None = None,
 ) -> tuple[dict[str, object], dict[str, object] | None]:
     """Record verified SwiftPM evidence without altering the ordinary gates."""
-    from cortex.tools.execution.pre_commit_test_reuse import (
-        did_reused_inputs_drift,
-        publish_test_evidence,
-        worker_test_lane,
-    )
-
     ordered = getattr(args, "ordered_gate", None)
     if isinstance(ordered, OrderedGate):
-        return run_ordered_worker_pass(
-            args, ordered, _resolve_ordered_adapter, run_markdown_lint, on_check
+        return run_ordered_worker_checks(
+            args, _resolve_ordered_adapter, run_markdown_lint, on_check, documentation
         )
     filter_value = getattr(args, "test_filter", None)
     intent = getattr(args, "gate_test_intent", None)
     if not quality_gate or filter_value is not None:
         intent = None
-    with worker_test_lane(
+    with pre_commit_test_reuse.worker_test_lane(
         Path(args.project_root).resolve(), intent, args.timeout
     ) as lane:
         result, markdown = _run_checks_with_markdown(args, quality_gate, filter_value)
-        if did_reused_inputs_drift(lane):
+        if pre_commit_test_reuse.did_reused_inputs_drift(lane):
             return _swift_inputs_drift_error(), markdown
-        publish_test_evidence(
+        pre_commit_test_reuse.publish_test_evidence(
             lane, result_path.stem.rsplit("_", 1)[-1], result, markdown
         )
         return result, markdown

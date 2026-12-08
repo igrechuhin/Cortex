@@ -10,8 +10,9 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
-from typing import cast
+from typing import Protocol, cast
 
 from cortex.core.models import JsonDict
 from cortex.core.usage_context import set_current_project_root
@@ -28,6 +29,7 @@ from cortex.services.framework_adapters.swift_formatting import run_swift_format
 from cortex.tools.execution.pre_commit_docs_memory_helpers import (
     run_ordered_docs_checks,
 )
+from cortex.tools.execution.pre_commit_documentation import DocumentationCommitVerdict
 from cortex.tools.execution.pre_commit_final_parity import (
     run_build_parity,
     run_static_parity,
@@ -114,6 +116,12 @@ _Check = CheckResult | TestResult | QualityCheckResult
 _MarkdownLint = Callable[[str], dict[str, object]]
 
 
+class _RequiredMarkdownLint(Protocol):
+    def __call__(
+        self, project_root: str, *, required_paths: tuple[str, ...] = ()
+    ) -> dict[str, object]: ...
+
+
 class _InputChanged(ValueError):
     """A checker repaired inputs before the completed pass could certify them."""
 
@@ -123,6 +131,8 @@ class _Pass:
         self.results: dict[str, _Check] = {}
         self.stats = CheckStats(total_errors=0, total_warnings=0)
         self.input_changed = False
+        self.documentation: DocumentationCommitVerdict | None = None
+        self.markdown: dict[str, object] | None = None
         self.coverage_supported = True
         self.swift_tests: SwiftCommitTests | None = None
         self.on_check = on_check
@@ -144,6 +154,14 @@ class _Pass:
         if not result.success or result.errors:
             self.stats.total_errors += max(1, len(result.errors))
             raise _Blocked(name)
+
+    def check_markdown(self, root: str, lint: _MarkdownLint) -> CheckResult:
+        self.markdown = {"status": "success", **lint(root)}
+        success = markdown_preflight_passed(cast(JsonDict, self.markdown))
+        output = str(self.markdown.get("output") or self.markdown.get("error") or "")
+        return CheckResult(
+            check_type=OrderedCheck.MARKDOWN, success=success, output=output
+        )
 
     def report(self, language: str, blocker: OrderedCheck | None) -> dict[str, object]:
         result: dict[str, object] = dict(
@@ -303,7 +321,7 @@ def _run_first_checks(
 
 def _candidate_unchanged(root: Path, expected: StagedCandidate) -> CheckResult:
     if capture_staged_candidate(root) != expected:
-        raise ValueError("The staged candidate changed before the test suite")
+        raise ValueError("The staged candidate changed during ordered verification")
     return _clean(OrderedCheck.CANDIDATE)
 
 
@@ -349,25 +367,64 @@ def _run_full_pass(
     checks.run(OrderedCheck.TESTS, lambda: _run_ordered_tests(checks, adapter, args))
 
 
+def _run_documentation_commit(
+    checks: _Pass,
+    adapter: FrameworkAdapter,
+    language: str,
+    markdown: Callable[[], CheckResult],
+) -> None:
+    root = adapter.project_root
+    candidate = capture_staged_candidate(root)
+    checks.run(OrderedCheck.MARKDOWN, markdown)
+    checks.run(
+        OrderedCheck.SPELLING,
+        lambda: _script(adapter, language, "check_spelling.py", OrderedCheck.SPELLING),
+    )
+    checks.run(
+        OrderedCheck.STATIC_PARITY,
+        lambda: _parity(root, run_static_parity, OrderedCheck.STATIC_PARITY),
+    )
+    checks.run(OrderedCheck.DOCS, lambda: _docs(root))
+    checks.run(OrderedCheck.CANDIDATE, lambda: _candidate_unchanged(root, candidate))
+
+
+def run_ordered_worker_checks(
+    args: argparse.Namespace,
+    resolve: Callable[[str], dict[str, object] | tuple[FrameworkAdapter, str]],
+    markdown_lint: _RequiredMarkdownLint,
+    on_check: Callable[[OrderedCheck], None] | None,
+    documentation: DocumentationCommitVerdict | None,
+) -> tuple[dict[str, object], dict[str, object] | None]:
+    """Bind the staged documentation paths to the Markdown checker."""
+    lint = (
+        markdown_lint
+        if documentation is None
+        else partial(markdown_lint, required_paths=documentation.documentation_paths)
+    )
+    return run_ordered_worker_pass(
+        args,
+        OrderedGate(args.ordered_gate),
+        resolve,
+        lint,
+        on_check,
+        documentation=documentation,
+    )
+
+
 def run_ordered_worker_pass(
     args: argparse.Namespace,
     mode: OrderedGate,
     resolve: Callable[[str], dict[str, object] | tuple[FrameworkAdapter, str]],
     markdown_lint: _MarkdownLint,
     on_check: Callable[[OrderedCheck], None] | None = None,
+    *,
+    documentation: DocumentationCommitVerdict | None = None,
 ) -> tuple[dict[str, object], dict[str, object] | None]:
     """Run every applicable check once and return the exact first failure."""
     checks = _Pass(on_check)
-    markdown: dict[str, object] | None = None
-
-    def check_markdown() -> CheckResult:
-        nonlocal markdown
-        markdown = {"status": "success", **markdown_lint(args.project_root)}
-        success = markdown_preflight_passed(cast(JsonDict, markdown))
-        output = str(markdown.get("output") or markdown.get("error") or "")
-        return CheckResult(
-            check_type=OrderedCheck.MARKDOWN, success=success, output=output
-        )
+    if mode is OrderedGate.COMMIT and getattr(args, "authorized_commit", None):
+        checks.documentation = documentation
+    check_markdown = partial(checks.check_markdown, args.project_root, markdown_lint)
 
     language = "markdown"
     try:
@@ -379,10 +436,13 @@ def run_ordered_worker_pass(
             if isinstance(resolved := resolve(args.project_root), dict):
                 return resolved, None
             adapter, language = resolved
-            _run_full_pass(checks, adapter, language, args, mode, check_markdown)
+            if checks.documentation is None:
+                _run_full_pass(checks, adapter, language, args, mode, check_markdown)
+            else:
+                _run_documentation_commit(checks, adapter, language, check_markdown)
     except _Blocked as exc:
-        return _ordered_report(checks, language, exc.check, args, mode), markdown
-    return _ordered_report(checks, language, None, args, mode), markdown
+        return _ordered_report(checks, language, exc.check, args, mode), checks.markdown
+    return _ordered_report(checks, language, None, args, mode), checks.markdown
 
 
 def _ordered_report(
@@ -393,7 +453,9 @@ def _ordered_report(
     mode: OrderedGate,
 ) -> dict[str, object]:
     result = checks.report(language, blocker)
-    if mode is OrderedGate.COMMIT:
+    if checks.documentation is not None:
+        result.update(checks.documentation.report())
+    elif mode is OrderedGate.COMMIT:
         result["coverage_supported"] = checks.coverage_supported
     if mode in (OrderedGate.FULL, OrderedGate.ALL):
         result["coverage_threshold"] = args.coverage_threshold
