@@ -22,7 +22,7 @@ PROVENANCE = re.compile(
 
 def _valid_time_range(token: str) -> bool | None:
     match = re.fullmatch(
-        r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})Z?[-/](\d{2}:\d{2})(?:Z| UTC)", token
+        r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})Z?[-/–](\d{2}:\d{2})(?:Z| UTC)", token
     )
     if match is None:
         return None
