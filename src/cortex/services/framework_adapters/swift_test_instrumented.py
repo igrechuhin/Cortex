@@ -26,6 +26,7 @@ class InstrumentedSwiftTests(BaseModel):
 
     tests: TestResult
     coverage_views: dict[str, str] | None = None
+    selected_files: tuple[str, ...] = ()
 
 
 def swift_target_filter(targets: tuple[str, ...]) -> str:

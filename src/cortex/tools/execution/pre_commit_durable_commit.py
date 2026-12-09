@@ -282,15 +282,7 @@ def committed_result(
         "full_suite_validated": selection is None,
         **documentation,
         "reused_ordered_verification": reused,
-        **(
-            {
-                "test_scope": "selected_tests",
-                "coverage_scope": "changed_production_lines",
-                "swift_selection_verdict": selection.model_dump(mode="json"),
-            }
-            if selection is not None
-            else {}
-        ),
+        **(selection.report() if selection is not None else {}),
     }
 
 

@@ -8,7 +8,11 @@ from pathlib import Path
 import pytest
 
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
-from cortex.services.framework_adapters import swift_adapter, swift_native_runner
+from cortex.services.framework_adapters import (
+    swift_adapter,
+    swift_native_runner,
+    swift_partition_mixin,
+)
 from cortex.services.framework_adapters.swift_native_runner import SwiftNativeToolchain
 
 PLAIN = "ProbeTests.Examples/regular()"
@@ -98,8 +102,8 @@ def partition_fixture(
     fixture = _PartitionFixture(root, bin_dir)
     toolchain = SwiftNativeToolchain(root / "helper", root, root / "replacements")
     monkeypatch.setattr(SwiftNativeToolchain, "discover", lambda: toolchain)
-    monkeypatch.setattr(swift_adapter.sys, "platform", "darwin")
-    monkeypatch.setattr(swift_adapter.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(swift_partition_mixin.sys, "platform", "darwin")
+    monkeypatch.setattr(swift_partition_mixin.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(swift_native_runner, "run_swift_native", fixture.native)
     return fixture
 

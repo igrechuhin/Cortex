@@ -103,6 +103,7 @@ def _configure_selection_fixture(
 ) -> MagicMock:
     text = b"\0binary" if scenario == "binary" else b"line\n" * 100
     _stage(swift_package, _CORE, text)
+    _stage(swift_package, "Tests/FeatureTests/FeatureTests.swift", b"// test edit\n")
     if scenario == "unknown":
         _stage(swift_package, "Tests/SharedFixture.json", b"{}\n")
     adapter = stub_ordered_swift_checks(swift_package, monkeypatch)
@@ -164,6 +165,36 @@ def test_authorized_swift_ordered_commit_policy(
         assert adapter.run_tests.call_args.kwargs["coverage_threshold"] == 0.90
     if scenario in {"binary", "unknown"}:
         adapter.run_instrumented_selection.assert_not_called()
+
+
+@pytest.mark.parametrize(("skips", "failed"), [(0, False), (1, False), (0, True)])
+def test_ordered_commit_uses_file_verdict_without_global_coverage(
+    swift_package: Path, monkeypatch: pytest.MonkeyPatch, skips: int, failed: bool
+) -> None:
+    paths = tuple(f"Tests/FeatureTests/Case{index}.swift" for index in range(5))
+    for path in paths:
+        _stage(swift_package, path, b"// staged test change\n")
+    adapter = stub_ordered_swift_checks(swift_package, monkeypatch)
+    adapter.run_test_file_selection.return_value = InstrumentedSwiftTests(
+        tests=_result(failed=failed).model_copy(
+            update={"skipped_tests": skips, "tests_run": skips + 1}
+        ),
+        selected_files=paths,
+    )
+    output, commit = _authorize_worker(swift_package, adapter, monkeypatch)
+
+    pre_commit_worker.main()
+
+    result = json.loads(output.read_text())["result"]
+    assert result["swift_selected_test_files"] == list(paths)
+    assert result["full_suite_validated"] is False
+    assert commit.call_count == int(not failed)
+    adapter.run_instrumented_selection.assert_not_called()
+    adapter.run_tests.assert_not_called()
+    _, _, selection = adapter.run_test_file_selection.call_args.args
+    assert set(selection.paths) == set(paths)
+    if not failed:
+        _assert_verified_selection_receipt(output)
 
 
 def test_full_swiftpm_fallback_requires_project_coverage(

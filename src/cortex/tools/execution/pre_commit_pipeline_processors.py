@@ -4,6 +4,7 @@ Extracted from pre_commit_pipeline to keep that file under 400 lines.
 """
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from cortex.services.framework_adapters.base import (
@@ -22,6 +23,7 @@ from cortex.tools.execution.pre_commit_pipeline_quality import (
     execute_quality,
 )
 from cortex.tools.execution.pre_commit_synapse import run_synapse_script
+from cortex.tools.execution.swift_commit_tests import swift_preflight_tests
 
 
 def process_fix_errors_check(
@@ -268,30 +270,39 @@ def _execute_or_reuse_tests(
     include_slow_tests: bool,
     test_filter: str | None,
 ) -> TestResult:
+    full = partial(
+        _execute_tests,
+        adapter,
+        timeout,
+        coverage_threshold,
+        progress_callback,
+        include_slow_tests,
+        **({"test_filter": test_filter} if test_filter is not None else {}),
+    )
+    if (
+        test_filter is not None
+        or not isinstance(adapter, SwiftAdapter)
+        or not adapter.has_package_swift()
+    ):
+        return full()
+    if (preflight := swift_preflight_tests.get()) is not None:
+        return preflight.run(adapter, timeout or 900, full)
+    return _run_observed_swift_tests(full, coverage_threshold)
+
+
+def _run_observed_swift_tests(
+    full: Callable[[], TestResult], coverage_threshold: float
+) -> TestResult:
     from cortex.tools.execution.pre_commit_test_reuse import (
         begin_test_evidence,
         finish_test_evidence,
     )
 
-    can_observe = (
-        test_filter is None
-        and isinstance(adapter, SwiftAdapter)
-        and adapter.has_package_swift()
-    )
-    evidence = begin_test_evidence(coverage_threshold) if can_observe else None
-    test_result = evidence
-    if test_result is None:
-        test_result = _execute_tests(
-            adapter,
-            timeout,
-            coverage_threshold,
-            progress_callback,
-            include_slow_tests,
-            **({"test_filter": test_filter} if test_filter is not None else {}),
-        )
-        if can_observe:
-            finish_test_evidence(test_result, coverage_threshold)
-    return test_result
+    if (evidence := begin_test_evidence(coverage_threshold)) is not None:
+        return evidence
+    result = full()
+    finish_test_evidence(result, coverage_threshold)
+    return result
 
 
 def _preserve_test_uncertainty(result: TestResult) -> None:

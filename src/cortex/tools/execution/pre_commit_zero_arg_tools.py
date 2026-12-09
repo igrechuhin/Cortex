@@ -339,6 +339,7 @@ _PASS_TRIM_KEYS: frozenset[str] = frozenset(
         "test_filter",
         "test_scope",
         "coverage_scope",
+        "swift_selected_test_files",
         "full_suite_validated",
         "reused_test_evidence",
     }

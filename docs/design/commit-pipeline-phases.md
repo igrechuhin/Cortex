@@ -35,12 +35,19 @@ outside this relative file check.
 
 ### SwiftPM tests in ordered Commit
 
-The ordered worker uses the exact staged tree and the SwiftPM dependency
-graph to select affected test targets when it can establish the impact.
-Every selected test must pass. Fresh LLVM coverage must cover at least
-95% of the new and changed executable production lines. A verified empty
-set meets this requirement. A measured result below 95% blocks the commit
-and reports the uncovered file paths and line numbers.
+For test-only edits, the standalone quality gate and ordered Commit build
+the tests and use the native Swift Testing inventory to run cases declared in
+the changed files when it can verify their source paths and local changes.
+Commit checks the exact staged tree. Shared helpers, fixtures, or uncertain
+file associations expand execution to the affected targets or full suite.
+The native runner accepts reviewed skips and blocks unexpected outcomes.
+An established test-only selection requires no project-wide coverage.
+
+For production changes, the ordered worker uses the SwiftPM dependency graph
+to select affected targets when it can establish the impact. Fresh LLVM
+coverage must cover at least 95% of the new and changed executable production
+lines. A measured result below 95% blocks the commit and reports the uncovered
+file paths and line numbers.
 
 When the worker cannot establish which tests are affected or measure fresh
 changed-line coverage, it requires the full suite. The default full-suite

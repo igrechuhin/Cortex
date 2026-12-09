@@ -27,6 +27,10 @@ class _Message(BaseModel):
     text: str = ""
 
 
+class _SourceLocation(BaseModel):
+    file_path: str | None = Field(default=None, alias="filePath")
+
+
 class _Event(BaseModel):
     kind: str
     test_id: str | None = Field(default=None, alias="testID")
@@ -35,6 +39,7 @@ class _Event(BaseModel):
     instant: dict[str, float] | None = None
     issue: _Issue | None = None
     messages: tuple[_Message, ...] = ()
+    source: _SourceLocation | None = Field(default=None, alias="sourceLocation")
 
 
 class _Record(BaseModel):
@@ -206,9 +211,19 @@ class _RunEvents:
         return frozenset(skipped)
 
 
-def swift_discovery_parameters(path: Path, expected: frozenset[str]) -> frozenset[str]:
+@dataclass(frozen=True)
+class SwiftNativeInventory:
+    """Native case IDs, parameter flags, and compiler-reported source paths."""
+
+    ids: frozenset[str]
+    parameterized: frozenset[str]
+    sources: dict[str, str]
+
+
+def read_swift_discovery(path: Path, expected: frozenset[str]) -> SwiftNativeInventory:
     """Read exact declaration metadata produced by Swift Testing list mode."""
     declarations = _ParameterEvents()
+    sources: dict[str, str] = {}
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             record = _Record.model_validate_json(line)
@@ -219,6 +234,7 @@ def swift_discovery_parameters(path: Path, expected: frozenset[str]) -> frozense
             ):
                 raise ValueError("Unsupported Swift Testing discovery record")
             declarations.record_declaration(record.payload)
+            _record_source(record.payload, sources)
     actual = frozenset(declarations.declared)
     if expected != actual:
         missing = ", ".join(sorted(expected - actual))
@@ -227,9 +243,17 @@ def swift_discovery_parameters(path: Path, expected: frozenset[str]) -> frozense
             "Swift Testing declarations differ from native test IDs; "
             + f"missing: {missing or 'none'}; unexpected: {unexpected or 'none'}"
         )
-    return frozenset(
+    parameterized = frozenset(
         case for case, has_cases in declarations.declared.items() if has_cases
     )
+    return SwiftNativeInventory(actual, parameterized, sources)
+
+
+def _record_source(declaration: _Event, sources: dict[str, str]) -> None:
+    location = declaration.source
+    if declaration.kind == "function" and location is not None and location.file_path:
+        if (case := _case_identifier(declaration.declaration_id)) is not None:
+            sources[case] = location.file_path
 
 
 def verify_swift_events(

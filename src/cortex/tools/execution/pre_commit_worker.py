@@ -88,6 +88,10 @@ from cortex.tools.execution.pre_commit_workspace import (
     worker_lease,
     worker_owner,
 )
+from cortex.tools.execution.swift_commit_tests import (
+    SwiftPreflightTests,
+    swift_preflight_tests,
+)
 from cortex.tools.files.markdown_lint_core import get_all_markdown_files_for_lint
 
 logging.basicConfig(
@@ -742,10 +746,15 @@ def _run_checks_with_markdown(
     token = swift_test_preflight.set(
         check_markdown if quality_gate and args.include_markdown_lint else None
     )
+    selection = _swift_preflight_selection(quality_gate, filter_value)
+    selection_token = swift_preflight_tests.set(selection)
     try:
         result = _run_worker_check_set(args, filter_value)
     finally:
+        swift_preflight_tests.reset(selection_token)
         swift_test_preflight.reset(token)
+    if selection is not None:
+        result.update(selection.report())
     if blocker is not None:
         _report_markdown_blocker(result)
         return result, blocker
@@ -753,6 +762,21 @@ def _run_checks_with_markdown(
         run_markdown_lint(args.project_root) if args.include_markdown_lint else None
     )
     return result, markdown
+
+
+def _swift_preflight_selection(
+    quality_gate: bool, test_filter: str | None
+) -> SwiftPreflightTests | None:
+    from cortex.tools.execution.pre_commit_final_worker_proof import challenge_id
+
+    if (
+        quality_gate
+        and test_filter is None
+        and not pre_commit_test_reuse.test_lane_active()
+        and challenge_id() is None
+    ):
+        return SwiftPreflightTests()
+    return None
 
 
 def _run_worker_check_set(

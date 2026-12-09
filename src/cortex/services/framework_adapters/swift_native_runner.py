@@ -14,8 +14,9 @@ from tempfile import TemporaryDirectory
 
 from .swift_native_events import (
     SWIFT_EVENT_STREAM_VERSION,
+    SwiftNativeInventory,
     SwiftPartitionEvidenceError,
-    swift_discovery_parameters,
+    read_swift_discovery,
 )
 from .swift_test_instrumented import swift_test_inventory
 from .swift_test_process import SwiftTestTimeout, run_timed_swift_test
@@ -181,14 +182,6 @@ SwiftNativeCommand = Callable[
 ]
 
 
-@dataclass(frozen=True)
-class SwiftNativeInventory:
-    """Associate native IDs with parameter flags from body-free discovery."""
-
-    ids: frozenset[str]
-    parameterized: frozenset[str]
-
-
 def discover_native_inventory(
     toolchain: SwiftNativeToolchain,
     root: Path,
@@ -214,7 +207,7 @@ def discover_native_inventory(
         if not events.is_file():
             raise ValueError(f"Missing Swift Testing declarations for {binary.name}")
         ids = swift_test_inventory(result.stdout.decode())
-        return SwiftNativeInventory(ids, swift_discovery_parameters(events, ids))
+        return read_swift_discovery(events, ids)
 
 
 def swift_native_selection(

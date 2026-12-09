@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from cortex.config.swift_parallel_config import SwiftProtectedRunConfig
-from cortex.services.framework_adapters import swift_adapter
+from cortex.services.framework_adapters import swift_partition_mixin
 from cortex.services.framework_adapters.swift_adapter import SwiftAdapter
 from cortex.services.framework_adapters.swift_protected_run import SwiftProtectedRun
 
@@ -63,8 +63,10 @@ def test_invalid_parallel_policy_blocks_commit_before_stock_runner(
     config = tmp_path / ".cortex" / "config"
     config.mkdir(parents=True)
     _ = (config / "swift_parallel.json").write_text("invalid", encoding="utf-8")
-    monkeypatch.setattr(swift_adapter, "sys", SimpleNamespace(platform="darwin"))
-    monkeypatch.setattr(swift_adapter.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(
+        swift_partition_mixin, "sys", SimpleNamespace(platform="darwin")
+    )
+    monkeypatch.setattr(swift_partition_mixin.platform, "machine", lambda: "arm64")
     adapter = SwiftAdapter(str(tmp_path))
 
     def forbidden_stock(*_: object, **__: object) -> None:

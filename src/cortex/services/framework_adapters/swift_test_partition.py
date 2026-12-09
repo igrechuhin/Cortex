@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -54,8 +55,11 @@ from .swift_test_diagnostics import (
     extract_swift_test_counts,
     interpret_swift_test_output,
 )
+from .swift_test_files import SwiftTestFiles
 from .swift_test_instrumented import swift_coverage_views
 from .swift_xctest_native import verify_xctest_output, xctest_arguments
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,7 @@ class SwiftPartitionResult:
     views: dict[str, str] | None
     build_seconds: float
     test_seconds: float
+    selected_files: tuple[str, ...] = ()
 
     def coverage_fraction(self) -> float | None:
         """Line coverage over the same production files as the full gate."""
@@ -143,9 +148,32 @@ class SwiftTestPartition:
         targets: tuple[str, ...] | None,
         sources: tuple[str, ...],
         excludes: list[re.Pattern[str]],
+        files: SwiftTestFiles | None = None,
     ) -> SwiftPartitionResult:
-        """Run all requested IDs exactly once and merge only profiles from this run."""
+        """Run the verified file selection or its conservative target expansion."""
         ids = self._selected_ids(targets)
+        scoped = (
+            self._file_ids(ids, files) if files is not None and files.paths else None
+        )
+        output, results, test_seconds = self._run_lanes(scoped or ids)
+        cases = tuple(result.cases for result in results)
+        if targets is not None and not sources:
+            return SwiftPartitionResult(
+                output,
+                cases,
+                [],
+                {},
+                self._build.build_seconds,
+                test_seconds,
+                tuple(sorted(files.paths)) if scoped and files is not None else (),
+            )
+        return self._coverage(
+            output, results, cases, test_seconds, targets, sources, excludes
+        )
+
+    def _run_lanes(
+        self, ids: frozenset[str]
+    ) -> tuple[Path, list[_ProductResult], float]:
         lanes = self._plan(ids)
         log_dir = get_cortex_path(self._root, CortexResourceType.SESSION) / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -159,11 +187,23 @@ class SwiftTestPartition:
         cases = tuple(result.cases for result in results)
         record_swift_partition_outcomes(output / "outcomes.json", ids, cases)
         self._record_timings(output, ids, lanes, test_seconds)
-        if targets is not None and any(case.skipped for case in cases):
-            raise SwiftPartitionEvidenceError("An affected Swift test was skipped")
-        return self._coverage(
-            output, results, cases, test_seconds, targets, sources, excludes
-        )
+        return output, results, test_seconds
+
+    def _file_ids(
+        self, ids: frozenset[str], files: SwiftTestFiles
+    ) -> frozenset[str] | None:
+        try:
+            if ids - self._build.test_sources.keys():
+                raise ValueError("Some affected SwiftPM tests have no source locations")
+            selected = files.select(self._root, self._build.test_sources)
+            if not selected or not selected <= ids:
+                raise ValueError(
+                    "SwiftPM file selection is outside its target inventory"
+                )
+            return selected
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            logger.info("Expanding Swift test files to their affected targets: %s", exc)
+            return None
 
     def _selected_ids(self, targets: tuple[str, ...] | None) -> frozenset[str]:
         discovered = self._build.discovered

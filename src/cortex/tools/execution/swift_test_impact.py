@@ -50,14 +50,19 @@ class SwiftTestImpact(BaseModel):
     proposed_test_targets: tuple[str, ...] = ()
     total_test_targets: int | None = None
     production_files: tuple[str, ...] = ()
+    test_files: dict[str, str] = Field(default_factory=dict)
+    test_only: bool = False
 
-    def log_for(self, candidate: StagedCandidate) -> None:
-        """Record the recommendation in the detached commit worker log."""
-        logger.info(
-            "Swift test impact for staged tree %s: %s",
-            candidate.tree,
-            self.model_dump_json(),
-        )
+    def log_for(self, candidate: StagedCandidate | None) -> None:
+        """Record the recommendation in the detached quality worker log."""
+        if candidate is not None:
+            logger.info(
+                "Swift test impact for staged tree %s: %s",
+                candidate.tree,
+                self.model_dump_json(),
+            )
+        else:
+            logger.info("Swift test impact before Commit: %s", self.model_dump_json())
 
 
 class _TargetKind(StrEnum):
@@ -157,11 +162,12 @@ _STAGED_CHANGE_ARGS = (
 )
 
 
-def _changed_paths(root: Path, candidate: StagedCandidate) -> tuple[PurePosixPath, ...]:
-    if candidate.tree is None:
-        raise ValueError("Missing staged tree for Swift test impact")
+def _changed_paths(
+    root: Path, base: str, tree: str | None
+) -> tuple[PurePosixPath, ...]:
+    refs = [base, tree] if tree is not None else [base]
     diff = subprocess.check_output(
-        [*_STAGED_CHANGE_ARGS, candidate.head, candidate.tree, "--"],
+        [*_STAGED_CHANGE_ARGS, *refs, "--"],
         cwd=root,
         stderr=subprocess.DEVNULL,
         timeout=5,
@@ -299,7 +305,18 @@ def _propose(
             reason="shared-or-unknown-input", total_test_targets=len(tests)
         )
     known = [(path, target) for path, target in owners if target is not None]
-    affected = _reachable({target.name for _, target in known}, dependents) & tests
+    return _propose_known(known, tests, dependents)
+
+
+def _propose_known(
+    known: list[tuple[PurePosixPath, _Target]],
+    tests: set[str],
+    dependents: dict[str, set[str]],
+) -> SwiftTestImpact:
+    owners = {target.name for _, target in known}
+    affected = _reachable(owners, dependents) & tests
+    if affected and owners <= tests:
+        return _test_only_impact(known, affected, len(tests), affected == owners)
     if not affected or affected == tests:
         return SwiftTestImpact(
             reason="no-reduced-test-set", total_test_targets=len(tests)
@@ -310,6 +327,27 @@ def _propose(
         proposed_test_targets=tuple(sorted(affected)),
         total_test_targets=len(tests),
         production_files=_production_files(known),
+    )
+
+
+def _test_only_impact(
+    known: list[tuple[PurePosixPath, _Target]],
+    affected: set[str],
+    total: int,
+    local: bool,
+) -> SwiftTestImpact:
+    files = (
+        {str(path): target.name for path, target in known}
+        if local and all(path.suffix == ".swift" for path, _ in known)
+        else {}
+    )
+    return SwiftTestImpact(
+        scope=_Scope.AFFECTED,
+        reason="test-only-inputs",
+        proposed_test_targets=tuple(sorted(affected)),
+        total_test_targets=total,
+        test_files=files,
+        test_only=True,
     )
 
 
@@ -324,15 +362,40 @@ def _production_files(known: list[tuple[PurePosixPath, _Target]]) -> tuple[str, 
     )
 
 
+def swift_preflight_base(root: Path) -> str:
+    """Read HEAD only when the working diff accounts for all tracked inputs."""
+
+    def git(*args: str) -> bytes:
+        return subprocess.check_output(
+            ["git", "-c", "core.fsmonitor=false", *args],
+            cwd=root,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+
+    if Path(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n"))) != root:
+        raise ValueError("Swift preflight must run at the repository root")
+    if git("ls-files", "--others", "--exclude-standard", "-z") or any(
+        entry[:1] != b"H" for entry in git("ls-files", "-v", "-z").split(b"\0") if entry
+    ):
+        raise ValueError("Untracked or masked Swift preflight inputs")
+    return git("rev-parse", "--verify", "HEAD").decode().strip()
+
+
 def analyze_swift_test_impact(
-    root: Path, candidate: StagedCandidate
+    root: Path, candidate: StagedCandidate | None, *, base: str | None = None
 ) -> SwiftTestImpact:
-    """Read the candidate's staged changes and safely fall back to a full suite."""
+    """Read the staged tree or the working diff, falling back on unknown inputs."""
     try:
         package = root / "Package.swift"
         if package.is_symlink() or not package.is_file():
             return SwiftTestImpact(reason="unsupported-project-layout")
-        changed = _changed_paths(root, candidate)
+        if candidate is not None and candidate.tree is not None:
+            changed = _changed_paths(root, candidate.head, candidate.tree)
+        elif candidate is None and base is not None:
+            changed = _changed_paths(root, base, None)
+        else:
+            return SwiftTestImpact(reason="missing-change-baseline")
         if not changed:
             return SwiftTestImpact(reason="no-staged-changes")
         if any(_configuration(path) for path in changed):
