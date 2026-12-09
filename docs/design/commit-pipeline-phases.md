@@ -24,6 +24,15 @@ or test failures) before touching documentation or making commits.
 **Pre-requisite**: Rules must be loaded (via `rules()` MCP tool or
 direct file read) before any code-modifying step runs.
 
+### Markdown links in ordered Commit
+
+Commit checks relative Markdown file and directory targets against the staged
+Git tree before running the ordinary Markdown linter. The check reads every
+owned Markdown file in that tree, including unchanged files. A target added
+to the same tree satisfies the check. Links into a submodule use its pinned
+Git commit. URLs with a scheme, absolute paths and fragment-only links are
+outside this relative file check.
+
 ### SwiftPM tests in ordered Commit
 
 The ordered worker uses the exact staged tree and the SwiftPM dependency

@@ -89,11 +89,14 @@ class CommitInputs(BaseModel):
     products: str | None = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+ORDERED_COMMIT_RECEIPT_VERSION = 2
+
+
 class OrderedCommitReceipt(BaseModel):
     """Worker-written proof scoped to one authorized commit request."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    version: int = Field(ge=1, le=1)
+    version: int = Field(ge=1, le=ORDERED_COMMIT_RECEIPT_VERSION)
     run_id: str = Field(pattern=r"^[0-9a-f]{12}$")
     candidate: StagedCandidate
     message_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -118,7 +121,10 @@ class OrderedCommitReceipt(BaseModel):
     ) -> bool:
         """Require fresh evidence and a second observation of the same inputs."""
         return (
-            candidate == self.candidate
+            # AI: Version one can recover a completed Git result, but cannot
+            # authorize a retry because it predates staged Markdown validation.
+            self.version == ORDERED_COMMIT_RECEIPT_VERSION
+            and candidate == self.candidate
             and self.commit_sha is None
             and inputs is not None
             and inputs.products is not None

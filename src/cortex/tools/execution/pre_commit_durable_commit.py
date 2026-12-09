@@ -34,6 +34,7 @@ from cortex.tools.execution.pre_commit_final_tree import (
 )
 from cortex.tools.execution.pre_commit_ordered import OrderedGate, ordered_gate_scope
 from cortex.tools.execution.pre_commit_ordered_receipt import (
+    ORDERED_COMMIT_RECEIPT_VERSION,
     CommitInputs,
     OrderedCommitReceipt,
     committed_revision,
@@ -195,7 +196,7 @@ def _verified_receipt(
     if request.run_id is None:
         return None
     return OrderedCommitReceipt(
-        version=1,
+        version=ORDERED_COMMIT_RECEIPT_VERSION,
         run_id=request.run_id,
         candidate=request.candidate,
         message_hash=hash_message(request.message),

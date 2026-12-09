@@ -9,7 +9,7 @@ compatibility so callers do not need to change imports when tooling is upgraded.
 import asyncio
 import hashlib
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import aiofiles
 
@@ -302,13 +302,9 @@ async def validate_markdown_prerequisites(
     return None, markdownlint_cmd, config_path
 
 
-def _is_markdown_source(path: Path, project_root: Path) -> bool:
-    """Keep authored Markdown, excluding existing generated/dependency trees."""
-    if not path.is_file() or path.suffix not in (".md", ".mdc"):
-        return False
-    try:
-        rel = path.relative_to(project_root)
-    except ValueError:
+def is_markdown_source_path(rel: PurePath) -> bool:
+    """Apply authored Markdown scope to a project-relative path."""
+    if rel.suffix not in (".md", ".mdc"):
         return False
     if any(part in _ALL_MARKDOWN_EXCLUDE_DIRS for part in rel.parts):
         return False
@@ -334,7 +330,9 @@ def get_all_markdown_files_for_lint(
     out = [
         path
         for path in paths
-        if _is_markdown_source(path, project_root) and is_owned_file(path, vendor_roots)
+        if is_markdown_source_path(path.relative_to(project_root))
+        and path.is_file()
+        and is_owned_file(path, vendor_roots)
     ]
     return out if max_files is None else out[:max_files]
 

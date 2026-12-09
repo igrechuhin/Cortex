@@ -5,6 +5,7 @@ description = "Cortex - AI Memory & Context Management Server"
 requires-python = ">=3.13"
 dependencies = [
     "fastmcp>=4.2.4,<5",
+    "markdown-it-py>=4,<5",
     "mcp>=2.3.0,<3",
     "pydantic>=2.0.0",
     "tiktoken>=0.5.0",

@@ -88,6 +88,7 @@ class _RecordedChecks:
                 monkeypatch.setattr(ordered, func, self.stub(name))
         monkeypatch.setattr(ordered, "_script", self.last_argument)
         monkeypatch.setattr(ordered, "_parity", self.last_argument)
+        monkeypatch.setattr(ordered, "_staged_link_lint", MagicMock(return_value=None))
         if "_run_tests" not in keep:
             monkeypatch.setattr(ordered, "_run_tests", self.tests)
 
@@ -250,6 +251,33 @@ def test_stage_candidate_drift_stops_before_test_suite(
 
     assert results["first_blocking_check"] == "candidate"
     assert "tests" not in recorded.seen
+
+
+def test_ordered_markdown_refuses_a_candidate_that_drifted_after_authorization(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    recorded = _RecordedChecks("markdown")
+    recorded.patch(monkeypatch)
+    authorized = ordered.StagedCandidate(
+        root=str(tmp_path), head="head", index_hash="0" * 64, tree="1" * 40
+    )
+    observed = authorized.model_copy(update={"tree": "2" * 40})
+    observe_candidate = MagicMock(return_value=observed)
+    monkeypatch.setattr(ordered, "capture_staged_candidate", observe_candidate)
+    check_links = MagicMock(return_value={"status": "error", "files_with_errors": 1})
+    monkeypatch.setattr(ordered, "_staged_link_lint", check_links)
+
+    with pytest.raises(ValueError, match="changed before ordered verification"):
+        _ = ordered.run_ordered_worker_pass(
+            Namespace(project_root=str(tmp_path)),
+            ordered.OrderedGate.COMMIT,
+            lambda _: (MagicMock(project_root=tmp_path), "swift"),
+            recorded.markdown,
+            candidate=authorized,
+        )
+
+    check_links.assert_not_called()
+    observe_candidate.assert_called_once_with(tmp_path)
 
 
 def test_ordered_tests_keep_the_existing_runner_and_budget(

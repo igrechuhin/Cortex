@@ -21,6 +21,10 @@ from cortex.tools.execution.pre_commit_ordered_receipt import receipt_path
 from cortex.tools.execution.pre_commit_zero_arg_tools import run_quality_gate_with_env
 from cortex.tools.execution.session_paths import session_dir
 
+# AI: Recovery can launch two detached workers while the full suite runs in parallel.
+pytestmark = pytest.mark.timeout(60)
+WORKER_WAIT_SECONDS = 25
+
 RUN = "b010cd780dab"
 WORKER = """
 from contextlib import ExitStack
@@ -62,10 +66,11 @@ with ExitStack() as stack:
         stack.enter_context(patch.object(ordered, name, green))
     stack.enter_context(patch.object(ordered, "_run_tests", suite))
     stack.enter_context(patch.object(worker, "check_descriptive_names", green))
-    stack.enter_context(patch.object(worker, "_resolve_ordered_adapter",
-                                     return_value=(adapter, "python")))
     scenario = os.environ["CORTEX_TEST_COMMIT_RECOVERY"]
-    if scenario != "real-markdown":
+    language = "swift" if scenario == "swift-markdown" else "python"
+    stack.enter_context(patch.object(worker, "_resolve_ordered_adapter",
+                                     return_value=(adapter, language)))
+    if scenario not in ("real-markdown", "swift-markdown"):
         stack.enter_context(patch.object(worker, "run_markdown_lint",
                                          return_value={"files_with_errors": 0}))
     if scenario == "report-failure":
@@ -179,7 +184,7 @@ async def _wait_for_initial_failure(root: Path) -> tuple[Path, str]:
     job = launched.get("job_id")
     assert launched["status"] == "running" and isinstance(job, str), launched
     path = durable.ordered_commit_result_path(session_dir(root), job)
-    deadline = time.monotonic() + 12
+    deadline = time.monotonic() + WORKER_WAIT_SECONDS
     while time.monotonic() < deadline:
         envelope = json.loads(path.read_bytes())
         if envelope.get("status") == "error":
@@ -190,12 +195,12 @@ async def _wait_for_initial_failure(root: Path) -> tuple[Path, str]:
 
 
 async def _poll() -> ModelDict:
-    deadline = time.monotonic() + 12
+    deadline = time.monotonic() + WORKER_WAIT_SECONDS
     while time.monotonic() < deadline:
         result = await _gate()
         if result.get("status") != "running":
             return result
-        await asyncio.sleep(0.03)
+        await asyncio.sleep(0.15)
     pytest.fail("Ordered commit did not settle")
 
 
@@ -205,7 +210,17 @@ def _assert_suite_count(root: Path, count: int) -> None:
 
 @pytest.mark.parametrize(
     "drift",
-    ["none", "branch", "input", "environment", "budget", "missing", "corrupt", "stale"],
+    [
+        "none",
+        "branch",
+        "input",
+        "environment",
+        "budget",
+        "missing",
+        "corrupt",
+        "stale",
+        "old-receipt",
+    ],
 )
 async def test_ordered_commit_retries_only_verified_final_step(
     prepared: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, drift: str
@@ -254,10 +269,17 @@ def _change_retry_inputs(
         receipt.unlink()
     if drift == "corrupt":
         _ = receipt.write_text("{")
+    if drift in ("stale", "old-receipt"):
+        _degrade_receipt(receipt, drift)
+
+
+def _degrade_receipt(path: Path, drift: str) -> None:
+    payload = json.loads(path.read_bytes())
     if drift == "stale":
-        stale = json.loads(receipt.read_bytes())
-        stale["verified_at"] = time.time() - 3600
-        _ = receipt.write_text(json.dumps(stale))
+        payload["verified_at"] = time.time() - 3600
+    else:
+        payload["version"] = 1
+    _ = path.write_text(json.dumps(payload))
 
 
 @pytest.mark.parametrize(
@@ -341,6 +363,53 @@ def _assert_documentation_commit(
     assert result["coverage_scope"] == result["test_scope"] == "not_applicable"
     assert result["full_suite_validated"] is False
     assert not (root / ".git" / "suites").exists()
+
+
+def _stage_swift_with_old_report(root: Path, *, tracked: bool) -> None:
+    report = root / "research" / "old-report.md"
+    report.parent.mkdir()
+    _ = report.write_text(
+        "# Old report\n\n[Execution events](execution-events.jsonl)\n"
+    )
+    ignore = root / ".gitignore"
+    _ = ignore.write_text(ignore.read_text() + "/research/execution-events.jsonl\n")
+    _ = _git(root, "add", str(report), str(ignore))
+    _ = _git(root, "commit", "-qm", "Previous report", "--", str(report), str(ignore))
+    _ = _git(root, "restore", "--source=HEAD", "--staged", "--worktree", "source.py")
+    _ = (root / "Strategy.swift").write_text("let strategy = 1\n")
+    _ = _git(root, "add", "Strategy.swift")
+    target = report.with_name("execution-events.jsonl")
+    _ = target.write_text("{}\n")
+    if tracked:
+        _ = ignore.write_text(
+            ignore.read_text() + "!/research/execution-events.jsonl\n"
+        )
+        _ = _git(root, "add", str(ignore), str(target))
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+async def test_ordered_swift_commit_checks_links_in_unchanged_reports(
+    prepared: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, tracked: bool
+) -> None:
+    root, task = prepared
+    _stage_swift_with_old_report(root, tracked=tracked)
+    _write_task(root, task)
+    staged = _git(root, "diff", "--cached", "--name-only").splitlines()
+    assert "research/old-report.md" not in staged
+    parent = _git(root, "rev-parse", "HEAD")
+    tree = _git(root, "write-tree")
+    monkeypatch.setenv("CORTEX_TEST_COMMIT_RECOVERY", "swift-markdown")
+
+    result = await _poll()
+
+    if tracked:
+        assert result.get("committed_tree") == tree, result
+        _assert_suite_count(root, 1)
+    else:
+        assert result["first_blocking_check"] == "markdown", result
+        assert "research/old-report.md:3: broken link target" in str(result), result
+        assert _git(root, "rev-parse", "HEAD") == parent
+        assert not (root / ".git" / "suites").exists()
 
 
 def _stage_documentation(root: Path, *, broken: bool) -> tuple[str, str]:

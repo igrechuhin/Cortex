@@ -681,6 +681,22 @@ def _run_worker_checks(
     return result, markdown
 
 
+def _run_ordered_checks(
+    args: argparse.Namespace,
+    on_check: Callable[[str], None] | None,
+    documentation: DocumentationCommitVerdict | None,
+) -> tuple[dict[str, object], dict[str, object] | None]:
+    commit = _ordered_commit_request(args)
+    return run_ordered_worker_checks(
+        args,
+        _resolve_ordered_adapter,
+        run_markdown_lint,
+        on_check,
+        documentation,
+        candidate=commit.candidate if commit is not None else None,
+    )
+
+
 def _run_worker_checks_after_names(
     args: argparse.Namespace,
     result_path: Path,
@@ -692,9 +708,7 @@ def _run_worker_checks_after_names(
     """Record verified SwiftPM evidence without altering the ordinary gates."""
     ordered = getattr(args, "ordered_gate", None)
     if isinstance(ordered, OrderedGate):
-        return run_ordered_worker_checks(
-            args, _resolve_ordered_adapter, run_markdown_lint, on_check, documentation
-        )
+        return _run_ordered_checks(args, on_check, documentation)
     filter_value = getattr(args, "test_filter", None)
     intent = getattr(args, "gate_test_intent", None)
     if not quality_gate or filter_value is not None:

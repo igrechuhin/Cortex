@@ -44,6 +44,7 @@ from cortex.tools.execution.pre_commit_helpers_models import (
     PreCommitCheck,
     QualityCheckResult,
 )
+from cortex.tools.execution.pre_commit_markdown_tree import find_broken_staged_links
 from cortex.tools.execution.pre_commit_pipeline_processors import process_tests_check
 from cortex.tools.execution.pre_commit_pipeline_quality import (
     execute_structural_quality,
@@ -59,6 +60,7 @@ from cortex.tools.execution.swift_commit_tests import (
     SwiftCommitTests,
     ordered_coverage_supported,
 )
+from cortex.tools.files.markdown_link_validation import format_broken_links_report
 
 
 class OrderedGate(StrEnum):
@@ -116,6 +118,20 @@ _Check = CheckResult | TestResult | QualityCheckResult
 _MarkdownLint = Callable[[str], dict[str, object]]
 
 
+def _staged_link_lint(candidate: StagedCandidate) -> dict[str, object] | None:
+    if candidate.tree is None:
+        raise ValueError("The candidate has no Git tree for Markdown link validation")
+    broken = find_broken_staged_links(Path(candidate.root), candidate.tree)
+    if not broken:
+        return None
+    return {
+        "status": "error",
+        "files_with_errors": len({link.source_file for link in broken}),
+        "output": "Broken Markdown links in the staged Git tree:\n"
+        + format_broken_links_report(broken),
+    }
+
+
 class _RequiredMarkdownLint(Protocol):
     def __call__(
         self, project_root: str, *, required_paths: tuple[str, ...] = ()
@@ -127,15 +143,27 @@ class _InputChanged(ValueError):
 
 
 class _Pass:
-    def __init__(self, on_check: Callable[[OrderedCheck], None] | None = None) -> None:
+    def __init__(
+        self,
+        on_check: Callable[[OrderedCheck], None] | None,
+        candidate: StagedCandidate | None,
+    ) -> None:
         self.results: dict[str, _Check] = {}
         self.stats = CheckStats(total_errors=0, total_warnings=0)
         self.input_changed = False
+        self.candidate = candidate
         self.documentation: DocumentationCommitVerdict | None = None
         self.markdown: dict[str, object] | None = None
         self.coverage_supported = True
         self.swift_tests: SwiftCommitTests | None = None
         self.on_check = on_check
+
+    def require_candidate(self, root: Path) -> StagedCandidate:
+        observed = capture_staged_candidate(root)
+        if self.candidate is not None and observed != self.candidate:
+            raise ValueError("The staged candidate changed before ordered verification")
+        self.candidate = observed
+        return observed
 
     def run(self, name: OrderedCheck, run: Callable[[], _Check]) -> None:
         """Record the first failure even when a tool cannot parse its own error."""
@@ -156,7 +184,10 @@ class _Pass:
             raise _Blocked(name)
 
     def check_markdown(self, root: str, lint: _MarkdownLint) -> CheckResult:
-        self.markdown = {"status": "success", **lint(root)}
+        staged = (
+            _staged_link_lint(self.candidate) if self.candidate is not None else None
+        )
+        self.markdown = staged or {"status": "success", **lint(root)}
         success = markdown_preflight_passed(cast(JsonDict, self.markdown))
         output = str(self.markdown.get("output") or self.markdown.get("error") or "")
         return CheckResult(
@@ -349,7 +380,7 @@ def _run_full_pass(
 ) -> None:
     root = adapter.project_root
     checks.coverage_supported = ordered_coverage_supported(adapter, language)
-    candidate = capture_staged_candidate(root) if mode is OrderedGate.COMMIT else None
+    candidate = checks.require_candidate(root) if mode is OrderedGate.COMMIT else None
     _run_first_checks(checks, adapter, language, mode)
     checks.run(OrderedCheck.MARKDOWN, markdown)
     _run_static_checks(checks, adapter, language, mode)
@@ -374,7 +405,7 @@ def _run_documentation_commit(
     markdown: Callable[[], CheckResult],
 ) -> None:
     root = adapter.project_root
-    candidate = capture_staged_candidate(root)
+    candidate = checks.require_candidate(root)
     checks.run(OrderedCheck.MARKDOWN, markdown)
     checks.run(
         OrderedCheck.SPELLING,
@@ -394,6 +425,8 @@ def run_ordered_worker_checks(
     markdown_lint: _RequiredMarkdownLint,
     on_check: Callable[[OrderedCheck], None] | None,
     documentation: DocumentationCommitVerdict | None,
+    *,
+    candidate: StagedCandidate | None = None,
 ) -> tuple[dict[str, object], dict[str, object] | None]:
     """Bind the staged documentation paths to the Markdown checker."""
     lint = (
@@ -408,6 +441,7 @@ def run_ordered_worker_checks(
         lint,
         on_check,
         documentation=documentation,
+        candidate=candidate,
     )
 
 
@@ -419,9 +453,10 @@ def run_ordered_worker_pass(
     on_check: Callable[[OrderedCheck], None] | None = None,
     *,
     documentation: DocumentationCommitVerdict | None = None,
+    candidate: StagedCandidate | None = None,
 ) -> tuple[dict[str, object], dict[str, object] | None]:
     """Run every applicable check once and return the exact first failure."""
-    checks = _Pass(on_check)
+    checks = _Pass(on_check, candidate if mode is OrderedGate.COMMIT else None)
     if mode is OrderedGate.COMMIT and getattr(args, "authorized_commit", None):
         checks.documentation = documentation
     check_markdown = partial(checks.check_markdown, args.project_root, markdown_lint)

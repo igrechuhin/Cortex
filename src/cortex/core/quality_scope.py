@@ -59,12 +59,25 @@ def _valid_upstream_path(value: str) -> bool:
     )
 
 
+def locked_skill_names(lock_contents: bytes) -> tuple[str, ...]:
+    """List installed skill names with supported external provenance."""
+    try:
+        lock = SkillLock.model_validate_json(lock_contents)
+    except ValidationError:
+        return ()
+    return tuple(
+        name
+        for name, skill in lock.skills.items()
+        if _valid_skill_name(name) and _valid_upstream_path(skill.skill_path)
+    )
+
+
 def installed_skill_roots(project_root: Path) -> tuple[Path, ...]:
     """Return exact vendor roots; invalid manifests fail closed to normal checks."""
     root = project_root.resolve()
     try:
-        lock = SkillLock.model_validate_json((root / SKILL_LOCK_NAME).read_bytes())
-    except (OSError, ValidationError):
+        lock_contents = (root / SKILL_LOCK_NAME).read_bytes()
+    except OSError:
         return ()
     install_root = root / SKILL_INSTALL_ROOT
     # AI: A symlinked install ancestor must never turn src/ into vendor content.
@@ -72,10 +85,8 @@ def installed_skill_roots(project_root: Path) -> tuple[Path, ...]:
         return ()
     return tuple(
         install_root / name
-        for name, skill in lock.skills.items()
-        if _valid_skill_name(name)
-        and _valid_upstream_path(skill.skill_path)
-        and (install_root / name).resolve() == install_root / name
+        for name in locked_skill_names(lock_contents)
+        if (install_root / name).resolve() == install_root / name
         and (install_root / name / "SKILL.md").is_file()
         and not (install_root / name / "SKILL.md").is_symlink()
     )
