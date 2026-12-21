@@ -29,7 +29,10 @@ from cortex.rules.models import (
 )
 from cortex.rules.synapse_manager import SynapseManager
 from cortex.tools.synapse.rules_operations import invalidate_rules_resource_cache
-from tests.integration.resource_test_helpers import read_resource_text
+from tests.integration.resource_test_helpers import (
+    REPEATED_READ_TIMEOUT_SECONDS,
+    read_resource_text,
+)
 
 SHARED_RULE_FIXTURES = (
     LoadedRule(
@@ -314,6 +317,7 @@ def test_every_selected_rule_has_exactly_one_bucket(
         assert result.generic_rules == [rule]
 
 
+@pytest.mark.timeout(REPEATED_READ_TIMEOUT_SECONDS)
 @pytest.mark.parametrize("constrained", [False, True])
 async def test_public_zero_arg_rules_delivers_real_selection_stably(
     hybrid_rules_manager: RulesManager,

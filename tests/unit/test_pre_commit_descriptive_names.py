@@ -83,6 +83,7 @@ def _run_naming_worker(project: Path, ordered: OrderedGate | None) -> dict[str, 
     return cast(dict[str, object], json.loads(result_path.read_text(encoding="utf-8")))
 
 
+@pytest.mark.timeout(40)
 @pytest.mark.parametrize("ordered", [None, OrderedGate.COMMIT])
 def test_descriptive_names_blocks_both_swift_examples_at_worker_dispatch(
     project: Path, ordered: OrderedGate | None

@@ -91,6 +91,7 @@ def test_uncertain_timeout_receipt_cannot_release_escaped_descendant(
     assert len((tmp_path / "executions.txt").read_text().splitlines()) == 1
 
 
+@pytest.mark.timeout(60)
 @pytest.mark.skipif(sys.platform != "darwin", reason="Requires Darwin process lineage")
 @pytest.mark.parametrize(
     "separate_group", [False, True], ids=["same-group", "separate-group"]
@@ -116,14 +117,15 @@ def test_swift_timeout_allows_next_foreign_gate(
     assert_next_foreign_launch(tmp_path)
 
 
+@pytest.mark.timeout(60)
 @pytest.mark.skipif(sys.platform != "darwin", reason="Requires Darwin process lineage")
 @pytest.mark.parametrize("case", ["live", "escaped", "unavailable"])
 def test_unverified_swift_timeout_blocks_next_gate(tmp_path: Path, case: str) -> None:
     prepare_workspace(tmp_path, f"swift_timeout_{case}")
     first = start_stub(tmp_path)
+    worker = wait_for_fixture_json(tmp_path / "worker.json")
     descendant = wait_for_fixture_json(tmp_path / "descendant.json")
     if case == "escaped":
-        worker = wait_for_fixture_json(tmp_path / "worker.json")
         assert worker["pgid"] != descendant["pgid"]
     wait_exit(tmp_path, "worker", require_group_gone=case != "live")
     attempt, uncertain = _swift_timeout_receipt(tmp_path, first["job_id"])

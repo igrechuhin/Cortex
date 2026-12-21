@@ -4,6 +4,8 @@ import importlib
 
 from cortex.server import mcp
 
+REPEATED_READ_TIMEOUT_SECONDS = 60
+
 
 async def read_resource_text(uri: str) -> str:
     """Flatten text content, rejecting binary payloads instead of comparing model reprs."""

@@ -267,6 +267,8 @@ class TestContextUsageStore:
         assert await read_context_usage(tmp_path, "new") == fresh
 
 
+# A test can run two producer processes with a 30-second timeout each.
+@pytest.mark.timeout(70)
 class TestProducerScript:
     """Tests for scripts/cortex-context-usage-statusline.sh (tee behavior)."""
 

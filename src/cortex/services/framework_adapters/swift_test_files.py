@@ -16,6 +16,7 @@ _BRACE_RANGE = (
 _PRIVATE = rb"\(access_control_attr [^\n]+ access_level=(?:private|fileprivate)\)"
 _SIMPLE_NAME = re.compile(rb"([A-Za-z_][A-Za-z_0-9]*)\(")
 _MAX_SOURCE_BYTES = 256 * 1024
+SWIFT_PARSE_TIMEOUT_SECONDS = 30
 
 
 class SwiftTestFiles(BaseModel):
@@ -74,7 +75,7 @@ def _parse_bodies(source: bytes) -> list[_FunctionBody]:
         input=source,
         capture_output=True,
         check=True,
-        timeout=10,
+        timeout=SWIFT_PARSE_TIMEOUT_SECONDS,
     )
     offsets = [0, *(newline.end() for newline in re.finditer(rb"\n", source))]
     bodies: list[_FunctionBody] = []

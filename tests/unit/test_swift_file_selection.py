@@ -2,17 +2,25 @@
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from cortex.services.framework_adapters.swift_native_events import read_swift_discovery
-from cortex.services.framework_adapters.swift_test_files import has_local_test_changes
+from cortex.services.framework_adapters.swift_test_files import (
+    SWIFT_PARSE_TIMEOUT_SECONDS,
+    has_local_test_changes,
+)
 from cortex.tools.execution.swift_commit_tests import SwiftPreflightTests
 from tests.unit.test_swift_test_impact import (
     make_swift_package,
     stub_ordered_swift_checks,
 )
+
+# Each comparison parses both revisions, including cold frontend startup.
+_COMPARE_TIMEOUT = 2 * SWIFT_PARSE_TIMEOUT_SECONDS + 10
 
 _SWIFT = b"""import Testing
 
@@ -29,6 +37,7 @@ extension ProfileTests {
 """
 
 
+@pytest.mark.timeout(_COMPARE_TIMEOUT)
 @pytest.mark.skipif(
     shutil.which("swiftc") is None, reason="requires the Swift frontend"
 )
@@ -52,6 +61,7 @@ def test_only_compiler_identified_bodies_allow_file_selection(
     )
 
 
+@pytest.mark.timeout(_COMPARE_TIMEOUT)
 @pytest.mark.skipif(
     shutil.which("swiftc") is None, reason="requires the Swift frontend"
 )
@@ -63,6 +73,18 @@ def test_private_helper_with_shared_caller_expands_scope() -> None:
     assert not has_local_test_changes(
         source, source.replace(b"return 1", b"return 2"), frozenset({"changedTest()"})
     )
+
+
+def test_swift_parse_timeout_propagates_to_target_fallback() -> None:
+    timeout = subprocess.TimeoutExpired("swiftc", SWIFT_PARSE_TIMEOUT_SECONDS)
+    with patch("subprocess.run", side_effect=timeout) as run:
+        with pytest.raises(subprocess.TimeoutExpired):
+            _ = has_local_test_changes(
+                _SWIFT, _SWIFT.replace(b"== 1", b"== 2"), frozenset({"changedTest()"})
+            )
+
+    run.assert_called_once()
+    assert run.call_args.kwargs["timeout"] == SWIFT_PARSE_TIMEOUT_SECONDS > 10
 
 
 def test_filename_only_discovery_cannot_prove_source_ownership(tmp_path: Path) -> None:

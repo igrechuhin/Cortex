@@ -13,7 +13,10 @@ import pytest
 
 from cortex.discovery.prompt_prefix import payload_digest
 from cortex.discovery.published_inventory import PUBLISHED_STATIC_RESOURCE_URIS
-from tests.integration.resource_test_helpers import read_resource_text
+from tests.integration.resource_test_helpers import (
+    REPEATED_READ_TIMEOUT_SECONDS,
+    read_resource_text,
+)
 
 # AI: cortex://analysis is a live view of usage logs and session state, not a
 # cacheable prefix surface: a parallel test worker mutating .cortex/ between the
@@ -27,6 +30,7 @@ STABLE_RESOURCE_URIS = tuple(
 )
 
 
+@pytest.mark.timeout(REPEATED_READ_TIMEOUT_SECONDS)
 @pytest.mark.parametrize("uri", STABLE_RESOURCE_URIS)
 async def test_resource_body_identical_on_repeated_read(uri: str) -> None:
     """Two consecutive reads of an unchanged resource are byte-identical."""
@@ -38,6 +42,7 @@ async def test_resource_body_identical_on_repeated_read(uri: str) -> None:
     assert payload_digest(first) == payload_digest(second), f"{uri} body drifted"
 
 
+@pytest.mark.timeout(REPEATED_READ_TIMEOUT_SECONDS)
 async def test_rules_resource_stable_with_cache_bypassed() -> None:
     """``cortex://rules`` is stable even when its TTL cache cannot mask drift."""
     # Arrange
