@@ -1286,6 +1286,21 @@ To revise definitions, use the same `enrich` operation with `expected_sha256`,
 additions and keeps earlier definitions binding. The existing Change History
 records the definitions touched by the revision and the reason.
 
+### Recover a missing acceptance baseline
+
+Use `plan(operation="repair_acceptance_baseline", slug="example", content=...)`
+only when the original version 1 plan was committed without a seal. Supply
+`expected_sha256` from `get`, the full `original_commit` ID, a nonempty `reason`
+and a boolean `dry_run`. Preview with `true`. After reviewing the original
+criteria, repeat with `false` and the same expected digest.
+
+The unique active PENDING plan must have simple frontmatter, valid definitions,
+no recorded results and no existing baseline, including a pending seal. Its
+entire content must match the only revision for this path, HEAD and the index
+in a non-shallow repository. The operation adds only the missing seal. Read
+the new digest before submitting evidence through `enrich`. Regular approval
+and completion requirements still apply.
+
 ### Canonical cross-worktree reads
 
 A legitimate linked git worktree resolves its own project root, so

@@ -84,7 +84,8 @@ def _plan_error_invalid_operation(operation: str) -> str:
         message=(
             "Invalid operation "
             f"'{operation}'. Use create, list, get, complete, register, enrich, "
-            "graph, archive_completed, repair_status, continue_step, approve_step, "
+            "graph, archive_completed, repair_status, repair_acceptance_baseline, "
+            "continue_step, approve_step, "
             "finalize_step, set_execution, mark_blocked, archive_cancelled, archive_plan, or restore_plan."
         ),
         error="Invalid operation",
@@ -457,6 +458,10 @@ async def _handle_special_plan_operations(
         return await plan_graph_json(
             ctx, include_archive=True, skip_content=request.content
         )
+    if op == PlanToolOperation.REPAIR_ACCEPTANCE_BASELINE:
+        from cortex.tools.plans.baseline_repair import repair_acceptance_baseline
+
+        return await repair_acceptance_baseline(request.slug, request.content, ctx)
     if op == PlanToolOperation.SET_EXECUTION:
         from cortex.tools.plans.execution import set_plan_execution
 
@@ -606,6 +611,9 @@ async def plan(
     or ``criteria`` (definition rows) and ``reason``.
     EXAMPLES: plan(operation=\"graph\"); plan(operation=\"repair_status\",
     slug=\"legacy\", include_archive=True, status=\"DONE\").
+    ``repair_acceptance_baseline`` accepts a unique active slug and content
+    JSON with expected_sha256, original_commit (full Git ID), reason and dry_run.
+    Only an unchanged original PENDING v1 plan without results or a seal qualifies.
     ``set_execution`` requires an exact root active slug and content JSON with
     expected_sha256 (raw-byte digest), execution (agent/operator), nonempty reason,
     and dry_run (boolean). It changes only a unique scalar frontmatter owner;
