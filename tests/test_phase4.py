@@ -10,6 +10,7 @@ Tests all Phase 4 modules:
 
 import tempfile
 from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -91,10 +92,12 @@ class TestRelevanceScorer:
             "ui.md": "User interface components and styling.",
         }
 
-        files_metadata: dict[str, FileMetadataForScoring] = {
-            "auth.md": FileMetadataForScoring(last_modified="2026-06-20T10:00:00Z"),
-            "database.md": FileMetadataForScoring(last_modified="2026-05-01T10:00:00Z"),
-            "ui.md": FileMetadataForScoring(last_modified="2026-04-01T10:00:00Z"),
+        now = datetime.now(UTC)
+        files_metadata = {
+            name: FileMetadataForScoring(
+                last_modified=(now - timedelta(days=age)).isoformat()
+            )
+            for name, age in (("auth.md", 1), ("database.md", 51), ("ui.md", 81))
         }
 
         scores = await scorer.score_files(

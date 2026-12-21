@@ -7,6 +7,7 @@ This test suite covers:
 - QualityMetrics: Calculating quality scores
 """
 
+from datetime import datetime, timedelta
 from typing import cast
 
 import pytest
@@ -263,6 +264,10 @@ _FilesMetadata = dict[str, DetailedFileMetadata | FileMetadataForQuality | Model
 _DuplicationData = ModelDict
 
 
+def _modified_days_ago(days: int) -> str:
+    return (datetime.now() - timedelta(days=days)).isoformat()
+
+
 def _high_quality_fixtures() -> tuple[_FilesContent, _FilesMetadata, _DuplicationData]:
     files_content: _FilesContent = {
         "projectBrief.md": (
@@ -274,7 +279,7 @@ def _high_quality_fixtures() -> tuple[_FilesContent, _FilesMetadata, _Duplicatio
     }
     files_metadata: _FilesMetadata = {
         "projectBrief.md": cast(
-            ModelDict, {"token_count": 5000, "last_modified": "2026-06-20T10:00:00"}
+            ModelDict, {"token_count": 5000, "last_modified": _modified_days_ago(1)}
         )
     }
     duplication_data: _DuplicationData = cast(
@@ -290,7 +295,7 @@ def _with_issues_fixtures() -> tuple[_FilesContent, _FilesMetadata, _Duplication
     }
     files_metadata: _FilesMetadata = {
         "projectBrief.md": cast(
-            ModelDict, {"token_count": 100, "last_modified": "2024-01-01T10:00:00"}
+            ModelDict, {"token_count": 100, "last_modified": _modified_days_ago(365)}
         )
     }
     duplication_data: _DuplicationData = cast(
@@ -359,7 +364,7 @@ Criteria here.
             ModelDict,
             {
                 "token_count": 3000,
-                "last_modified": "2025-12-19T10:00:00",
+                "last_modified": _modified_days_ago(1),
             },
         )
 
@@ -393,10 +398,10 @@ def _integration_fixtures() -> tuple[_FilesContent, _FilesMetadata]:
     }
     files_metadata: _FilesMetadata = {
         "projectBrief.md": cast(
-            ModelDict, {"token_count": 3000, "last_modified": "2026-06-20T10:00:00"}
+            ModelDict, {"token_count": 3000, "last_modified": _modified_days_ago(1)}
         ),
         "activeContext.md": cast(
-            ModelDict, {"token_count": 2000, "last_modified": "2026-06-20T09:00:00"}
+            ModelDict, {"token_count": 2000, "last_modified": _modified_days_ago(2)}
         ),
     }
     return files_content, files_metadata
