@@ -26,13 +26,15 @@ For new projects, use the **initialize** prompt to create the Memory Bank and `.
 
 ### Plan → do → commit
 
-This is the daily workflow:
+[Run the workflow demos](docs/guides/workflows.md#run-the-workflow-demos)
+to preview decisions, compare recovery options and check which tests Cortex
+would run. The examples use a temporary project and simulated agents.
 
 | Step | What happens |
 |------|--------------|
 | **Plan** | Create or refine plans in `.cortex/plans/` and register them in `roadmap.md`. |
-| **Do** | Apply the next PENDING roadmap step with tests and quality checks. |
-| **Commit** | Run the full pre-commit pipeline and push only healthy commits. |
+| **Do** | Apply the next eligible roadmap step with tests and quality checks. |
+| **Commit** | Verify the authorized scope and create a local commit. Publishing requires separate approval. |
 
 See [docs/prompts](docs/prompts/README.md) for setup/migration prompt details.
 

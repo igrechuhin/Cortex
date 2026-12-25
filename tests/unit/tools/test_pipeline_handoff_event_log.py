@@ -28,7 +28,7 @@ async def test_write_result_appends_event_log_before_state_update(
             operation="write",
             pipeline="commit",
             phase="checks",
-            data='{"status":"passed","coverage":0.91}',
+            data='{"preflight_passed": true, "status":"passed","coverage":0.91}',
         )
     )
     assert result["status"] == "ok"
@@ -39,7 +39,7 @@ async def test_write_result_appends_event_log_before_state_update(
     assert len(entries) == 1
     assert entries[0]["phase"] == "checks"
     assert entries[0]["operation"] == "write"
-    assert set(entries[0]["data_keys"]) == {"coverage", "status"}
+    assert set(entries[0]["data_keys"]) == {"coverage", "status", "preflight_passed"}
 
 
 @pytest.mark.asyncio
@@ -57,7 +57,7 @@ async def test_read_log_returns_structured_entries(
         operation="write",
         pipeline="implement",
         phase="code",
-        data='{"status":"passed","tests_added":2}',
+        data='{"step_fully_complete": true, "files_changed": ["main.py"], "status":"passed","tests_added":2}',
     )
     log_data = json.loads(
         await pipeline_handoff(operation="read_log", pipeline="implement")
@@ -139,7 +139,7 @@ async def test_session_start_ignores_completed_pipeline(
         operation="write",
         pipeline="implement",
         phase="code",
-        data='{"status":"passed"}',
+        data='{"step_fully_complete": true, "files_changed": ["main.py"], "status":"passed"}',
     )
     from cortex.tools.session.pipeline_handoff_io import (
         detect_incomplete_state,

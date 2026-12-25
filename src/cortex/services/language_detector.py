@@ -3,17 +3,30 @@
 Detects project language(s), test frameworks, and build tools from project structure.
 """
 
-import json
-import logging
 from pathlib import Path
 
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from cortex.core.models import DictLikeModel
 from cortex.core.path_resolver import get_venv_bin_path
 from cortex.core.pydantic_extra import EXTRA_FORBID
 
-logger = logging.getLogger(__name__)
+
+class _PackageDependencies(BaseModel):
+    dependencies: dict[str, str] = Field(default_factory=dict[str, str])
+    development: dict[str, str] = Field(
+        default_factory=dict[str, str], alias="devDependencies"
+    )
+
+
+def _package_dependencies(root: Path) -> _PackageDependencies:
+    # AI: an invalid manifest still marks a JavaScript project. Never expose
+    # its contents through an exception or log while inspecting the workspace.
+    try:
+        raw = (root / "package.json").read_bytes()
+        return _PackageDependencies.model_validate_json(raw)
+    except (OSError, ValidationError):
+        return _PackageDependencies()
 
 
 class LanguageInfo(DictLikeModel):
@@ -149,8 +162,9 @@ class LanguageDetector:
             root / "build.gradle.kts"
         ).exists()
         has_maven = (root / "pom.xml").exists()
-        has_kt = any(root.rglob("*.kt"))
-        return (has_gradle or has_maven) and has_kt
+        # AI: detection can inspect workspace ancestors. Recursing into an
+        # unrelated parent before checking build markers can scan an entire disk.
+        return (has_gradle or has_maven) and any(root.rglob("*.kt"))
 
     def _is_java_project(self) -> bool:
         """Check if project is Java (Maven or Gradle, non-Kotlin)."""
@@ -167,20 +181,12 @@ class LanguageDetector:
 
     def _package_json_has_typescript(self) -> bool:
         """Check if package.json indicates TypeScript."""
-        package_json = self.project_root / "package.json"
-        if not package_json.exists():
-            return False
-        try:
-            with package_json.open() as f:
-                data = json.load(f)
-                return (
-                    "typescript" in str(data.get("dependencies", {}))
-                    or "typescript" in str(data.get("devDependencies", {}))
-                    or (self.project_root / "tsconfig.json").exists()
-                )
-        except (OSError, json.JSONDecodeError, TypeError) as e:
-            logger.debug("_detect_typescript: %s", e)
-            return False
+        package = _package_dependencies(self.project_root)
+        return (
+            "typescript" in str(package.dependencies)
+            or "typescript" in str(package.development)
+            or (self.project_root / "tsconfig.json").exists()
+        )
 
     def _detect_python_tooling(self) -> LanguageInfo:
         """Detect Python tooling."""
@@ -339,25 +345,10 @@ class LanguageDetector:
 
     def _detect_js_test_framework(self) -> str | None:
         """Detect JavaScript/TypeScript test framework."""
-        package_json = self.project_root / "package.json"
-        if not package_json.exists():
-            return None
-        try:
-            with package_json.open() as f:
-                data = json.load(f)
-                deps = {
-                    **data.get("dependencies", {}),
-                    **data.get("devDependencies", {}),
-                }
-                if "jest" in deps:
-                    return "jest"
-                if "vitest" in deps:
-                    return "vitest"
-                if "mocha" in deps:
-                    return "mocha"
-        except (OSError, json.JSONDecodeError, TypeError) as e:
-            logger.debug("_detect_js_test_framework: %s", e)
-        return None
+        package = _package_dependencies(self.project_root)
+        deps = package.dependencies | package.development
+        runners = ("jest", "vitest", "mocha")
+        return next((name for name in runners if name in deps), None)
 
     def _has_python_tool(self, tool: str) -> bool:
         """Check if Python tool is available."""

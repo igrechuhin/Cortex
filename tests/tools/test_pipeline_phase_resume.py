@@ -40,7 +40,7 @@ async def _retry_failed_quality_phase() -> dict[str, str]:
             operation="write",
             pipeline="fix",
             phase="quality",
-            data={"status": "passed"},
+            data={"preflight_passed": True, "status": "passed"},
         )
     )
     assert write_result["status"] == "ok"
@@ -57,7 +57,7 @@ async def test_resume_simulation_skips_completed_phase(
         operation="write",
         pipeline="commit",
         phase="checks",
-        data={"status": "passed", "coverage": 0.92},
+        data={"preflight_passed": True, "status": "passed", "coverage": 0.92},
     )
 
     status_result = json.loads(

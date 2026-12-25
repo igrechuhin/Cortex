@@ -65,7 +65,12 @@ async def test_allowed_pipeline_and_phase_still_work(
             operation="write_result",
             pipeline=pipeline,
             phase=phase,
-            data='{"status":"complete"}',
+            data={
+                "status": "complete",
+                "candidate_tree": "cafe",
+                "memory_bank_updated": True,
+                "roadmap_entry": "removed",
+            },
         )
     )
     assert wr["status"] == "ok"

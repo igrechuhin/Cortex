@@ -93,6 +93,12 @@ def destination_spans(text: str) -> list[tuple[int, int]]:
         for match in parser.link_pattern.finditer(masked)
         if not _escaped_at(masked, match.start())
     ]
+    # AI: The general parser requires nonempty labels, but images often omit alt text.
+    starts += [
+        match.end()
+        for match in re.finditer(r"\[\]\(", masked)
+        if not _escaped_at(masked, match.start())
+    ]
     starts += [match.end() for match in _DEFINITION.finditer(masked)]
     result: set[tuple[int, int]] = set()
     for start in starts:

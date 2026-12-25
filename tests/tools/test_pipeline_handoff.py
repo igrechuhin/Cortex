@@ -219,7 +219,7 @@ class TestWriteResultReadState:
             operation="write_result",
             pipeline="commit",
             phase="checks",
-            data='{"status": "passed", "coverage": 0.94}',
+            data='{"preflight_passed": true, "status": "passed", "coverage": 0.94}',
         )
         state = json.loads(
             await pipeline_handoff(operation="read_state", pipeline="commit")
@@ -288,7 +288,7 @@ class TestClear:
             operation="write_result",
             pipeline="commit",
             phase="preflight",
-            data='{"status": "complete"}',
+            data='{"snapshot_ref": "refs/cortex/checkpoints/example", "status": "complete"}',
         )
         _ = await pipeline_handoff(operation="clear", pipeline="commit")
         result = json.loads(
@@ -298,11 +298,26 @@ class TestClear:
 
     async def _seed_phases(self, phases: tuple[str, ...]) -> None:
         for phase in phases:
+            if phase == "gate_feedback":
+                _ = await pipeline_handoff(
+                    operation="write",
+                    pipeline="implement",
+                    phase=phase,
+                    data={"summary": "failed"},
+                )
+                continue
             _ = await pipeline_handoff(
                 operation="write_result",
                 pipeline="implement",
                 phase=phase,
-                data='{"status": "complete"}',
+                data={
+                    "status": "complete",
+                    "agent": "analysis",
+                    "selected_step": "step",
+                    "step_fully_complete": True,
+                    "files_changed": ["main.py"],
+                    "review_outcome": "no_gaps",
+                },
             )
 
     async def test_phase_scoped_clear_does_not_wipe_other_phases(
@@ -399,7 +414,16 @@ class TestTokenValidation:
                 operation="write_result",
                 pipeline="analyze",
                 phase=phase,
-                data='{"status": "complete"}',
+                data={
+                    "status": "complete",
+                    "sessions_analyzed": 1,
+                    "calls_analyzed": 2,
+                    "patterns_found": 0,
+                    "recommendations": 0,
+                    "registered_count": 14,
+                    "budget_ok": True,
+                    "reduction_potential": 0,
+                },
             )
         )
         assert result["status"] == "ok"

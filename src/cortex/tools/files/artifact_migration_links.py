@@ -21,9 +21,10 @@ def _encode_target_path(target: str, path: str, original: str) -> str:
     return encoded
 
 
-def _relocated_target(
+def relocated_target(
     target: str, source: Path, destination: Path, moves: dict[Path, Path], root: Path
 ) -> str | None:
+    """Render one moved destination with its original query and fragment."""
     parsed = urlsplit(unescape_destination(target))
     if parsed.scheme or parsed.netloc or not parsed.path:
         return None
@@ -45,11 +46,8 @@ def _relocated_target(
     if os.path.normpath(new_path) == os.path.normpath(decoded):
         return None
     encoded = _encode_target_path(target, new_path, parsed.path)
-    return (
-        encoded
-        + ("?" + parsed.query if parsed.query else "")
-        + ("#" + parsed.fragment if parsed.fragment else "")
-    )
+    suffix = min((target.find(c) for c in "?#" if c in target), default=len(target))
+    return encoded + target[suffix:]
 
 
 def rewrite_links(
@@ -60,7 +58,7 @@ def rewrite_links(
     replacements: list[tuple[int, int, str]] = []
     for start, end in destination_spans(text):
         target = text[start:end]
-        value = _relocated_target(target, source, destination, moves, root)
+        value = relocated_target(target, source, destination, moves, root)
         if value is not None and value != target:
             replacements.append((start, end, value))
     for start, end, value in sorted(replacements, reverse=True):

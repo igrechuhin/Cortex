@@ -45,7 +45,12 @@ def test_write_result_records_phase_outcome_lineage(
     _ = op_mark_running(tmp_path, "implement", "code")
 
     # Act
-    _ = op_write_result(tmp_path, "implement", "code", '{"status": "passed"}')
+    _ = op_write_result(
+        tmp_path,
+        "implement",
+        "code",
+        '{"step_fully_complete": true, "files_changed": ["main.py"], "status": "passed"}',
+    )
     _ = op_write_result(tmp_path, "implement", "review", '{"status": "failed"}')
 
     # Assert
@@ -71,7 +76,12 @@ def test_write_result_succeeds_when_recording_storage_broken(
 
     # Act
     out = json.loads(
-        op_write_result(tmp_path, "implement", "code", '{"status": "passed"}')
+        op_write_result(
+            tmp_path,
+            "implement",
+            "code",
+            '{"step_fully_complete": true, "files_changed": ["main.py"], "status": "passed"}',
+        )
     )
 
     # Assert: pipeline write still succeeds (best-effort recording).
@@ -87,7 +97,12 @@ def test_write_result_respects_disabled_flag(
 
     # Act
     out = json.loads(
-        op_write_result(tmp_path, "implement", "code", '{"status": "passed"}')
+        op_write_result(
+            tmp_path,
+            "implement",
+            "code",
+            '{"step_fully_complete": true, "files_changed": ["main.py"], "status": "passed"}',
+        )
     )
 
     # Assert

@@ -14,9 +14,11 @@ def _pipeline_session_id(project_root: Path) -> str:
     """Durable pipeline session id without minting one (see resolver docs)."""
     # Deferred: importing cortex.tools at module load from cortex.core would
     # create an import cycle; at call time both packages are fully loaded.
-    from cortex.tools.session.pipeline_handoff_session import get_session_id
+    from cortex.tools.session.pipeline_handoff_session import passive_session_id
 
-    return get_session_id(project_root, mint=False)
+    # AI: usage tracking needs only this connection's active commit. Looking for
+    # an adoptable run would scan and age unrelated history on every tool call.
+    return passive_session_id(project_root)
 
 
 def is_commit_pipeline_active(project_root: Path) -> bool:

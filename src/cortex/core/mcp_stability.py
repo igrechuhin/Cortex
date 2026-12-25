@@ -317,15 +317,19 @@ async def _run_tool_with_telemetry[T](
         record_tool_invocation_failure,
         record_tool_invocation_success,
     )
+    from cortex.experience.workflow_activity import observe_tool
 
-    result = await with_mcp_stability(
-        func,
-        *args,
-        stability_timeout=timeout,
-        kind=HandlerKind.TOOL,
-        enable_progress=progress_enabled,
-        **kwargs_no_progress,
-    )
+    async with observe_tool(func.__name__) as call:
+        result = await with_mcp_stability(
+            func,
+            *args,
+            stability_timeout=timeout,
+            kind=HandlerKind.TOOL,
+            enable_progress=progress_enabled,
+            **kwargs_no_progress,
+        )
+        if call is not None:
+            call.complete(result == CANCELLED_RESPONSE_JSON)
     # AI: with_mcp_stability swallows asyncio.CancelledError internally and
     # returns CANCELLED_RESPONSE_JSON as a normal (non-exception) value, so a
     # cancelled call would otherwise be recorded as a success here. Mirror the

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
-from enum import StrEnum
+import sqlite3
 from pathlib import Path
 from typing import cast
 
@@ -14,7 +14,11 @@ from pydantic import BaseModel, Field
 from cortex.core.file_snapshot import FileStateCache
 from cortex.core.models import OperationStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.phase_outcomes import PhaseStatus as PhaseStatus
+from cortex.core.phase_outcomes import phase_outcome
+from cortex.experience.workflow_attempt import Worker
 
+from .phase_contracts import validate_result, validate_task
 from .phase_result_receipt import PhaseResultReceipt
 from .phase_result_status import PhaseResultStatus
 from .phase_result_verification import PhaseResultVerification
@@ -27,15 +31,6 @@ from .pipeline_handoff_lock import (
 from .pipeline_handoff_session import get_session_id
 
 logger = logging.getLogger(__name__)
-
-
-class PhaseStatus(StrEnum):
-    """Canonical lifecycle states for pipeline phases."""
-
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
 
 
 # ---------------------------------------------------------------------------
@@ -142,9 +137,23 @@ def op_init(project_root: Path, pipeline: str, data: str | None) -> str:
     # AI: resume_run_id is an explicit resume override for identity
     # resolution, not pipeline state — extract it before the manifest
     # merge so it never pollutes pipeline.json.
+    if {
+        "phases",
+        "session_id",
+        "pipeline",
+        "started_at",
+        "workflow_run_id",
+    } & extra.keys():
+        return json.dumps({"status": "error", "error": "Reserved pipeline state"})
     resume_run_id = extra.pop("resume_run_id", None)
     prefer = resume_run_id if isinstance(resume_run_id, str) and resume_run_id else None
     pdir = pipeline_dir(project_root, pipeline, prefer_run_id=prefer)
+    return _prepare_pipeline(project_root, pdir, pipeline, extra)
+
+
+def _prepare_pipeline(
+    project_root: Path, pdir: Path, pipeline: str, extra: dict[str, object]
+) -> str:
     state_file = state_path(pdir)
     if state_file.exists() and _is_pipeline_stale(state_file):
         ttl_hours = PIPELINE_TTL_SECONDS // 3600
@@ -162,39 +171,53 @@ def op_init(project_root: Path, pipeline: str, data: str | None) -> str:
     # a concurrent _update_pipeline_state_file read-modify-write on this
     # same file must never interleave with this one (lock), and no reader
     # may ever observe a partially-written manifest (atomic replace).
-    with pipeline_state_lock(state_file):
-        state = load_or_create_state(state_file, pipeline, project_root)
-        state.update(extra)
-        _atomic_write_json(state_file, state)
+    try:
+        with pipeline_state_lock(state_file):
+            state = load_or_create_state(state_file, pipeline, project_root)
+            _initialize_run(project_root, pdir, state, extra.pop("workflow", None))
+            state.update(extra)
+            atomic_write_json(state_file, state)
+    except (OSError, ValueError) as exc:
+        return json.dumps({"status": "error", "error": str(exc)})
     return json.dumps(
         {
             "status": "ok",
             "pipeline_dir": str(pdir),
+            "run_id": state.get("workflow_run_id"),
             "session_id": get_session_id(project_root, pipeline=pipeline),
         },
         indent=2,
     )
 
 
+def _initialize_run(
+    root: Path, directory: Path, state: dict[str, object], options: object
+) -> None:
+    from cortex.experience.workflow_history import initialize_run
+
+    # AI: never bootstrap a legacy projection with today's workflow identity.
+    if state_path(directory).exists() and options is None:
+        return
+    run_id = initialize_run(root, directory, state, options)
+    if run_id is not None:
+        state["workflow_run_id"] = run_id
+
+
 def op_write_task(
     project_root: Path, pipeline: str, phase: str, data: str | None
 ) -> str:
     """Write task data for a subagent. Called by orchestrator before invoking a phase."""
+    fields = parse_result_data(data)
+    try:
+        validate_task(pipeline, phase, fields)
+    except ValueError as exc:
+        return json.dumps({"status": "error", "error": str(exc)})
     pdir = pipeline_dir(project_root, pipeline)
     pdir.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, object] = {"phase": phase, "written_at": now_iso()}
-    if data:
-        try:
-            parsed: object = json.loads(data)
-            if isinstance(parsed, dict):
-                payload.update(cast(dict[str, object], parsed))
-            else:
-                payload["data"] = parsed
-        except json.JSONDecodeError:
-            payload["data"] = data
+    payload: dict[str, object] = {**fields, "phase": phase, "written_at": now_iso()}
     tfile = task_path(pdir, phase)
     with pipeline_state_lock(tfile):
-        _atomic_write_json(tfile, payload)
+        atomic_write_json(tfile, payload)
     return json.dumps(
         {"status": "ok", "task_file": str(tfile), "phase": phase}, indent=2
     )
@@ -271,7 +294,15 @@ _ROUTING_KEYS: frozenset[str] = frozenset({"operation", "phase", "pipeline"})
 # When present in a write_result payload these are lifted to a top-level
 # "config" block so they do not pollute the phase result record.
 PHASE_CONFIG_KEYS: frozenset[str] = frozenset(
-    {"force_fresh", "test_timeout", "test_filter", "gate_intent"}
+    {
+        "force_fresh",
+        "test_timeout",
+        "test_filter",
+        "gate_intent",
+        "coverage_threshold",
+        "reflection",
+        "force_reflection",
+    }
 )
 
 
@@ -343,20 +374,7 @@ def parse_result_data(data: str | None) -> dict[str, object]:
         return {"data": data}
 
 
-def _phase_status_from_payload(payload: dict[str, object]) -> PhaseStatus:
-    raw_status = payload.get("status")
-    if isinstance(raw_status, str):
-        lowered = raw_status.lower()
-        if lowered == PhaseStatus.RUNNING.value:
-            return PhaseStatus.RUNNING
-        if lowered == PhaseStatus.FAILED.value:
-            return PhaseStatus.FAILED
-        if lowered in {"completed", "complete", "passed", "pass", "ok", "success"}:
-            return PhaseStatus.COMPLETED
-    return PhaseStatus.COMPLETED
-
-
-def _atomic_write_json(target_file: Path, payload: dict[str, object]) -> None:
+def atomic_write_json(target_file: Path, payload: dict[str, object]) -> None:
     temp_file = target_file.with_suffix(f"{target_file.suffix}.tmp")
     _ = temp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     _ = temp_file.replace(target_file)
@@ -452,19 +470,24 @@ def _update_pipeline_config(
     state["config"] = config
 
 
-def _result_payload(phase: str, result_fields: dict[str, object]) -> dict[str, object]:
-    payload: dict[str, object] = {"phase": phase, "completed_at": now_iso()}
-    payload.update(result_fields)
-    _ = payload.setdefault("status", PhaseStatus.COMPLETED.value)
-    payload["phase_status"] = _phase_status_from_payload(payload).value
-    return payload
+def _config_only(
+    project_root: Path, pdir: Path, pipeline: str, config: dict[str, object]
+) -> str:
+    """Keep legacy write_result config updates separate from result publication."""
+    sfile = state_path(pdir)
+    with pipeline_state_lock(sfile):
+        state = load_or_create_state(sfile, pipeline, project_root)
+        _initialize_run(project_root, pdir, state, None)
+        _update_pipeline_config(state, config)
+        atomic_write_json(sfile, state)
+    return json.dumps({"status": "ok", "pipeline_state": state})
 
 
 def _write_result_payload_file(
     pipeline_dir: Path, phase: str, payload: dict[str, object]
 ) -> tuple[dict[str, object], Path]:
     rfile = result_path(pipeline_dir, phase)
-    _atomic_write_json(rfile, payload)
+    atomic_write_json(rfile, payload)
     return payload, rfile
 
 
@@ -494,17 +517,21 @@ def _update_pipeline_state_file(
     # See tests/tools/test_pipeline_handoff_race.py for the reproduction.
     with pipeline_state_lock(sfile):
         state = load_or_create_state(sfile, pipeline, project_root)
+        _initialize_run(project_root, pipeline_dir, state, None)
         phases = _state_phases(state)
         phases[phase] = payload
         state["phases"] = phases
         state["last_updated"] = now_iso()
         _update_pipeline_config(state, config_fields)
-        _atomic_write_json(sfile, state)
+        atomic_write_json(sfile, state)
     return state
 
 
 def _record_phase_event_best_effort(
-    project_root: Path, pipeline: str, phase: str, status: str
+    project_root: Path,
+    directory: Path,
+    payload: dict[str, object],
+    worker: Worker | None = None,
 ) -> None:
     """Record a phase transition in the experience store (never raises).
 
@@ -515,16 +542,26 @@ def _record_phase_event_best_effort(
     """
     # AI: imported lazily so handoff I/O stays importable if experience is absent.
     from cortex.experience.recorder import record_phase_event
+    from cortex.experience.workflow_history import record_transition
 
-    _ = record_phase_event(
-        project_root, get_session_id(project_root), pipeline, phase, status
+    node = record_phase_event(
+        project_root,
+        directory.parent.name,
+        directory.name,
+        str(payload["phase"]),
+        str(payload["phase_status"]),
     )
+    if node:
+        record_transition(project_root, directory, node, payload, worker)
 
 
 def _record_run_end_best_effort(project_root: Path, pipeline: str, reason: str) -> None:
     """Close the run window in the experience store (never raises)."""
     # AI: imported lazily so handoff I/O stays importable if experience is absent.
     from cortex.experience.recorder import record_run_end
+    from cortex.experience.workflow_history import close_window
+
+    close_window(project_root, pipeline_dir(project_root, pipeline), reason)
 
     _ = record_run_end(project_root, get_session_id(project_root), pipeline, reason)
 
@@ -559,14 +596,19 @@ def _publish_result(
     pipeline: str,
     phase: str,
     incoming: dict[str, object],
+    event_status: PhaseStatus,
 ) -> str:
     from .pipeline_handoff_publication import RECEIPT_KEY, publication_receipt
 
     result_fields, config_fields = _split_config_from_result(incoming)
-    payload = _result_payload(phase, result_fields)
+    payload: dict[str, object] = {
+        **result_fields,
+        "phase": phase,
+        "completed_at": now_iso(),
+        "phase_status": event_status.value,
+    }
     receipt = publication_receipt(pdir, pipeline, phase, incoming, payload)
     payload[RECEIPT_KEY] = receipt.model_dump(mode="json")
-    event_status = _phase_status_from_payload(incoming)
     event_error = _append_write_event(pdir, phase, incoming, event_status, receipt)
     if event_error is not None:
         return event_error
@@ -574,17 +616,21 @@ def _publish_result(
     state = _update_pipeline_state_file(
         pdir, pipeline, phase, payload, config_fields, project_root
     )
-    _record_phase_event_best_effort(project_root, pipeline, phase, event_status.value)
-    return json.dumps(
-        {
-            "status": "ok",
-            "result_file": str(rfile),
-            "phase": phase,
-            "pipeline_state": state,
-            "receipt": receipt.model_dump(mode="json"),
-        },
-        indent=2,
+    _record_phase_event_best_effort(project_root, pdir, payload)
+    return _publication_response(rfile, phase, state, receipt)
+
+
+def _publication_response(
+    rfile: Path, phase: str, state: dict[str, object], receipt: PhaseResultReceipt
+) -> str:
+    response = dict(
+        status="ok",
+        result_file=str(rfile),
+        phase=phase,
+        pipeline_state=state,
+        receipt=receipt.model_dump(mode="json"),
     )
+    return json.dumps(response, indent=2)
 
 
 def op_write_result(
@@ -614,7 +660,7 @@ def op_write_result(
                 status=PhaseResultStatus.UNCERTAIN, reason="No current run identity"
             ).model_dump_json()
         return _publish_locked(project_root, pdir, pipeline, phase, incoming, replay)
-    except (OSError, ValueError, PipelineClaimLockTimeout) as exc:
+    except (OSError, ValueError, sqlite3.Error, PipelineClaimLockTimeout) as exc:
         return PhaseResultVerification(
             status=PhaseResultStatus.UNCERTAIN, reason=str(exc)
         ).model_dump_json(indent=2)
@@ -638,7 +684,25 @@ def _publish_locked(
             result = verify_publication(pdir, pipeline, phase, incoming)
             if result.status is not PhaseResultStatus.MISSING:
                 return result.model_dump_json(indent=2)
-        return _publish_result(project_root, pdir, pipeline, phase, incoming)
+        result, config = _split_config_from_result(incoming)
+        try:
+            if config:
+                # AI: Only the checks phase consumes typed gate options. Other
+                # phases can carry opaque legacy config that must replay exactly.
+                if (pipeline, phase) == ("commit", "checks"):
+                    validate_task(pipeline, phase, config)
+                if not result and not replay:
+                    return _config_only(project_root, pdir, pipeline, config)
+            # AI: an exact historical publication above remains verifiable even if
+            # its payload no longer qualifies to produce a new event.
+            status = validate_result(pipeline, phase, result)
+            if phase == "select" and status == PhaseStatus.COMPLETED:
+                from cortex.experience.workflow_recovery import check_selection
+
+                check_selection(project_root, pdir, result)
+        except ValueError as exc:
+            return json.dumps({"status": "error", "error": str(exc)})
+        return _publish_result(project_root, pdir, pipeline, phase, incoming, status)
 
 
 def _write_running_marker(
@@ -649,7 +713,7 @@ def _write_running_marker(
     Returns an error JSON string on failure, None on success.
     """
     try:
-        _atomic_write_json(rfile, payload)
+        atomic_write_json(rfile, payload)
         _append_event_log(
             pdir,
             phase=phase,
@@ -664,20 +728,30 @@ def _write_running_marker(
     return None
 
 
-def op_mark_running(project_root: Path, pipeline: str, phase: str) -> str:
+def op_mark_running(
+    project_root: Path, pipeline: str, phase: str, data: str | None = None
+) -> str:
     """Mark phase as running and persist atomically for crash-safe resume."""
     pdir = pipeline_dir(project_root, pipeline)
     pdir.mkdir(parents=True, exist_ok=True)
     try:
         with pipeline_claim_lock(pdir.with_name(f".{pdir.name}-publication")):
-            return _mark_running(project_root, pdir, pipeline, phase)
-    except (OSError, PipelineClaimLockTimeout) as exc:
+            from cortex.experience.workflow_recovery import check_retry
+
+            worker = Worker.model_validate_json(data or "{}")
+            check_retry(project_root, pdir, phase, worker)
+            if worker.create_path:
+                worker.verify_output(project_root.resolve())
+            return _mark_running(project_root, pdir, pipeline, phase, worker)
+    except (OSError, ValueError, sqlite3.Error, PipelineClaimLockTimeout) as exc:
         return PhaseResultVerification(
             status=PhaseResultStatus.UNCERTAIN, reason=str(exc)
         ).model_dump_json()
 
 
-def _mark_running(project_root: Path, pdir: Path, pipeline: str, phase: str) -> str:
+def _mark_running(
+    project_root: Path, pdir: Path, pipeline: str, phase: str, worker: Worker
+) -> str:
     payload = _running_payload(phase)
     rfile = result_path(pdir, phase)
     write_error = _write_running_marker(pdir, rfile, payload, phase)
@@ -686,9 +760,7 @@ def _mark_running(project_root: Path, pdir: Path, pipeline: str, phase: str) -> 
     state = _update_pipeline_state_file(
         pdir, pipeline, phase, payload, {}, project_root
     )
-    _record_phase_event_best_effort(
-        project_root, pipeline, phase, PhaseStatus.RUNNING.value
-    )
+    _record_phase_event_best_effort(project_root, pdir, payload, worker)
     return json.dumps(
         {
             "status": "ok",
@@ -708,16 +780,15 @@ def _phase_status_from_result_file(rfile: Path) -> PhaseStatus:
     if not isinstance(parsed, dict):
         return PhaseStatus.FAILED
     payload = cast(dict[str, object], parsed)
-    phase_status = payload.get("phase_status")
-    if isinstance(phase_status, str) and phase_status:
-        lowered = phase_status.lower()
-        if lowered == PhaseStatus.RUNNING.value:
-            return PhaseStatus.RUNNING
-        if lowered == PhaseStatus.FAILED.value:
-            return PhaseStatus.FAILED
-        if lowered in {"completed", "complete", "passed", "pass", "ok", "success"}:
-            return PhaseStatus.COMPLETED
-    return _phase_status_from_payload(payload)
+    try:
+        if payload.get("phase_status") == PhaseStatus.PENDING:
+            return PhaseStatus.PENDING
+        status = phase_outcome(payload.get("status"))
+        projected = phase_outcome(payload.get("phase_status", status))
+    except ValueError:
+        return PhaseStatus.FAILED
+    # AI: an explicit non-success always wins over a legacy inferred completion.
+    return projected if status is PhaseStatus.COMPLETED else status
 
 
 def _collect_phase_names_for_status(pdir: Path) -> set[str]:
@@ -829,7 +900,7 @@ def _clear_single_phase(
         _ = phases.pop(phase, None)
         state["phases"] = phases
         state["last_updated"] = now_iso()
-        _atomic_write_json(sfile, state)
+        atomic_write_json(sfile, state)
     for stale_file in (task_path(pdir, phase), result_path(pdir, phase)):
         stale_file.unlink(missing_ok=True)
     return json.dumps(

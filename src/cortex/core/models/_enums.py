@@ -140,6 +140,7 @@ class PlanToolOperation(str, Enum):
     ENRICH = "enrich"
     GRAPH = "graph"
     ARCHIVE_COMPLETED = "archive_completed"
+    REPAIR_ARCHIVE_LINKS = "repair_archive_links"
     ARCHIVE_CANCELLED = "archive_cancelled"
     ARCHIVE_PLAN = "archive_plan"
     RESTORE_PLAN = "restore_plan"

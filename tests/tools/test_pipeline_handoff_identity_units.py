@@ -222,11 +222,9 @@ def test_prune_keeps_entries_with_unparseable_timestamps(tmp_path: Path) -> None
 
 def _seed_two_run_ids(tmp_path: Path) -> None:
     """One adoptable run plus a garbage-timestamp dead-owned entry."""
-    from cortex.experience.recorder import record_phase_event
+    from tests.tools.pipeline_handoff_test_support import seed_recoverable_selection
 
-    _ = record_phase_event(
-        tmp_path, "good", "implement", "select", "running", enabled=True
-    )
+    seed_recoverable_selection(tmp_path, "good")
     _write_registry_payload(
         tmp_path,
         {

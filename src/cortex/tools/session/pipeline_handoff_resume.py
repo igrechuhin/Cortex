@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 from cortex.experience.resume import ResumePlan, build_resume_plan, not_resumable
+from cortex.experience.workflow_history import read_run
+from cortex.experience.workflow_recovery import RECOVERY_ERRORS
 
 from .pipeline_handoff_session import (
     bind_session_id,
@@ -61,3 +63,26 @@ def op_resume(project_root: Path, pipeline: str) -> str:
         {"status": "ok", **plan.model_dump(mode="json")},
         indent=2,
     )
+
+
+def resume_exact(root: Path, pipeline: str, data: dict[str, object]) -> str:
+    """Never fall back from a named execution to a fresher sibling."""
+    run_id = data.get("run_id")
+    try:
+        if not isinstance(run_id, str) or set(data) != {"run_id"}:
+            raise ValueError("Exact run_id required")
+        run = read_run(root, run_id)
+        if run.pipeline != pipeline or run.owner in live_sibling_owner_ids(root):
+            raise ValueError("Wrong pipeline or live foreign owner")
+        plan = _plan_for(root, run.owner, pipeline)
+        if plan.resumable:
+            if plan.run_id != run_id or bind_session_id(root, run.owner) != run.owner:
+                raise ValueError("Original run unavailable or unowned")
+            plan = _plan_for(root, run.owner, pipeline)
+            if plan.run_id != run_id:
+                raise ValueError("Original run no longer available")
+        elif plan.session_id != run.owner:
+            raise ValueError("Original run expired or closed")
+    except RECOVERY_ERRORS as exc:
+        plan = not_resumable(pipeline, str(exc))
+    return json.dumps({"status": "ok", **plan.model_dump(mode="json")})

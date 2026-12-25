@@ -147,7 +147,7 @@ async def test_pipeline_handoff_serialization_roundtrip_string_payload(
         operation="write_task",
         pipeline="implement",
         phase="code",
-        data='{"status":"complete","value":"abc","n":1}',
+        data='{"status":"complete","selected_step":"roundtrip","value":"abc","n":1}',
     )
     task_r = json.loads(
         await pipeline_handoff(
@@ -176,13 +176,15 @@ async def test_pipeline_handoff_serialization_roundtrip_object_payload(
     init_r = json.loads(await pipeline_handoff(operation="init", pipeline="implement"))
     assert init_r["status"] == "ok"
 
-    payload = {"status": "passed", "coverage": 0.99, "snapshot_ref": "deadbeef"}
+    payload: dict[str, object] = {
+        "selected_step": "roundtrip",
+        "status": "passed",
+        "coverage": 0.99,
+        "snapshot_ref": "deadbeef",
+    }
     _ = await pipeline_handoff(
-        operation="write_task",
-        pipeline="implement",
-        phase="code",
-        data=payload,  # native object payload (LLM -> MCP bridge)
-    )  # type: ignore[arg-type]
+        operation="write_task", pipeline="implement", phase="code", data=payload
+    )
 
     task_r = json.loads(
         await pipeline_handoff(

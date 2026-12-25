@@ -11,30 +11,20 @@ These tests verify the structural contract of the do workflow:
 - Early-exit returns are structured objects (not throws)
 - Prompts manifest marks do.md as superseded_by do.wf.js
 
-Since the Claude Code Workflow JS runtime is not available for Python-level
-unit testing, these tests validate the script's control-flow structure
-statically via source inspection. This is intentional: the contract being
-tested is the presence and ordering of control-flow constructs (while loops,
-if/else branches, pipeline() calls, agentType references), which are stable
-text patterns that survive routine prose edits inside agent prompts.
+Executable scenarios in test_do_scenarios.py complement these structural checks.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 
 import pytest
 
-WF_PATH = Path(__file__).parents[2] / ".cortex" / "synapse" / "prompts" / "do.wf.js"
-MANIFEST_PATH = (
-    Path(__file__).parents[2]
-    / ".cortex"
-    / "synapse"
-    / "prompts"
-    / "prompts-manifest.json"
-)
+from tests.workflows.scenarios import PROMPTS
+
+WF_PATH = PROMPTS / "do.wf.js"
+MANIFEST_PATH = PROMPTS / "prompts-manifest.json"
 
 
 @pytest.fixture(scope="module")

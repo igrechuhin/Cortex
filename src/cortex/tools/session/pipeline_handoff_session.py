@@ -168,20 +168,14 @@ def _prune_stale_entries(
     return kept
 
 
-def _store_incomplete_owner_ids(
-    project_root: Path, pipeline: str | None
-) -> frozenset[str]:
-    """Run ids with an open store window, optionally scoped to one pipeline.
-
-    # AI: lazy import keeps this importable without the experience package.
-    """
+def _open_pipelines(root: Path, pipeline: str | None) -> dict[str, list[str]]:
     from cortex.experience.resume import scan_incomplete_runs
 
-    return frozenset(
-        run.owner
-        for run in scan_incomplete_runs(project_root)
-        if run.owner and (pipeline is None or run.pipeline == pipeline)
-    )
+    owners: dict[str, list[str]] = {}
+    for run in scan_incomplete_runs(root):
+        if run.owner and (pipeline is None or run.pipeline == pipeline):
+            owners.setdefault(run.owner, []).append(run.pipeline)
+    return owners
 
 
 def _entry_sort_key(item: tuple[str, _RunEntry]) -> datetime:
@@ -191,46 +185,41 @@ def _entry_sort_key(item: tuple[str, _RunEntry]) -> datetime:
         return datetime.min.replace(tzinfo=UTC)
 
 
-def _entry_adoptable(
-    project_root: Path, run_id: str, entry: _RunEntry, pipeline: str | None
-) -> bool:
-    """True when this process may adopt ``run_id`` (read-only check).
-
-    Guards: no live foreign owner; self-owned always adoptable; others
-    TTL-fresh with an incomplete ``pipeline``-scoped store run.
-    """
-    if _has_live_foreign_owner(entry):
-        return False
-    if _current_owner() in entry.owners:
-        return True
+def _fresh_owner(entry: _RunEntry) -> bool:
     try:
-        fresh = age_seconds(entry.updated_at) <= SESSION_MARKER_TTL_SECONDS
+        return age_seconds(entry.updated_at) <= SESSION_MARKER_TTL_SECONDS
     except (ValueError, TypeError):
-        fresh = False
-    return fresh and run_id in _store_incomplete_owner_ids(project_root, pipeline)
-
-
-def _select_adoptable_run_id(project_root: Path, pipeline: str | None) -> str | None:
-    """Freshest adoptable run id, or None (read-only; see _entry_adoptable)."""
-    for run_id, entry in sorted(
-        _load_run_registry(project_root).items(), key=_entry_sort_key, reverse=True
-    ):
-        if _entry_adoptable(project_root, run_id, entry, pipeline):
-            return run_id
-    return None
+        return False
 
 
 def _preferred_or_adoptable(
     project_root: Path, prefer_run_id: str | None, pipeline: str | None
 ) -> str | None:
-    """Explicit resume candidate when adoptable, else the freshest candidate."""
+    """Check the preferred owner first, then the freshest verified alternative."""
+    from cortex.experience.workflow_recovery import safe_to_adopt
+
+    registry = _load_run_registry(project_root)
+    ordered = sorted(registry.items(), key=_entry_sort_key, reverse=True)
     if prefer_run_id is not None:
-        entry = _load_run_registry(project_root).get(prefer_run_id)
-        if entry is not None and _entry_adoptable(
-            project_root, prefer_run_id, entry, pipeline
+        ordered.sort(key=lambda item: item[0] != prefer_run_id)
+    # AI: scan the store at most once per resolution, only if a dead owner
+    # is viable. Inspect evidence only for that owner and its requested pipeline.
+    open_runs: dict[str, list[str]] | None = None
+    for owner, entry in ordered:
+        if _has_live_foreign_owner(entry):
+            continue
+        if _current_owner() in entry.owners:
+            return owner
+        if not _fresh_owner(entry):
+            continue
+        if open_runs is None:
+            open_runs = _open_pipelines(project_root, pipeline)
+        if any(
+            safe_to_adopt(project_root, owner, name)
+            for name in open_runs.get(owner, [])
         ):
-            return prefer_run_id
-    return _select_adoptable_run_id(project_root, pipeline)
+            return owner
+    return None
 
 
 def _register_owned_id(project_root: Path, session_id: str) -> bool:
@@ -330,7 +319,7 @@ def _adopt_run_id(project_root: Path, candidate: str) -> str:
     return _mint_run_id(project_root)
 
 
-def bind_session_id(project_root: Path, run_id: str) -> str:
+def bind_session_id(project_root: Path, run_id: str, *, fresh: bool = False) -> str:
     """Bind this process's pipeline identity to ``run_id`` when allowed.
 
     # AI: resume may report a run whose owner differs from our resolved id;
@@ -338,11 +327,17 @@ def bind_session_id(project_root: Path, run_id: str) -> str:
     """
     with _RESOLUTION_LOCK:
         current = os.environ.get(_PIPELINE_SESSION_ENV_KEY, "")
-        if current == run_id:
+        if current == run_id and _id_has_current_owner(project_root, current):
             return current
+        if fresh:
+            if not _register_owned_id(project_root, run_id):
+                return current
+            os.environ[_PIPELINE_SESSION_ENV_KEY] = run_id
+            return run_id
         claimed = _claim_run_id(project_root, run_id)
         if claimed is None:
-            return current
+            # AI: inheriting the old ID cannot replace a durable claim.
+            return current if current != run_id else ""
         os.environ[_PIPELINE_SESSION_ENV_KEY] = claimed
         return claimed
 

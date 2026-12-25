@@ -173,6 +173,11 @@ def _changed_paths(
         timeout=5,
         env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
     )
+    return swift_change_paths(diff)
+
+
+def swift_change_paths(diff: bytes) -> tuple[PurePosixPath, ...]:
+    """Parse the same raw changes from the index preview or a verified candidate."""
     # BELIEF: NUL-delimited raw output without rename detection pairs each
     # metadata record with one path and ends with a trailing NUL.
     fields = diff.split(b"\0")[:-1]
@@ -382,6 +387,15 @@ def swift_preflight_base(root: Path) -> str:
     return git("rev-parse", "--verify", "HEAD").decode().strip()
 
 
+def swift_test_fallback(changed: tuple[PurePosixPath, ...]) -> SwiftTestImpact | None:
+    """Return known full-suite decisions before evaluating any package code."""
+    if not changed:
+        return SwiftTestImpact(reason="no-staged-changes")
+    if any(_configuration(path) for path in changed):
+        return SwiftTestImpact(reason="project-configuration-or-root-input")
+    return None
+
+
 def analyze_swift_test_impact(
     root: Path, candidate: StagedCandidate | None, *, base: str | None = None
 ) -> SwiftTestImpact:
@@ -396,10 +410,8 @@ def analyze_swift_test_impact(
             changed = _changed_paths(root, base, None)
         else:
             return SwiftTestImpact(reason="missing-change-baseline")
-        if not changed:
-            return SwiftTestImpact(reason="no-staged-changes")
-        if any(_configuration(path) for path in changed):
-            return SwiftTestImpact(reason="project-configuration-or-root-input")
+        if fallback := swift_test_fallback(changed):
+            return fallback
         return _propose(_Manifest.model_validate_json(_dump_package(root)), changed)
     except (OSError, ValueError, subprocess.SubprocessError):
         return SwiftTestImpact(reason="input-or-dependency-discovery-failed")

@@ -14,6 +14,12 @@ from tests.tools.phase_result_test_support import (
     read_object,
 )
 
+_CODE_RESULT: dict[str, object] = {
+    "step_fully_complete": True,
+    "files_changed": ["main.py"],
+    "status": "passed",
+}
+
 pytestmark = pytest.mark.asyncio
 pytest_plugins = ("tests.tools.phase_result_test_support",)
 
@@ -30,13 +36,23 @@ async def test_missing_target_refuses_conflicting_config_without_mutation(
     current: object,
     incoming: object,
 ) -> None:
-    assert (await call("write", {"status": "passed", key: current}, phase="review"))[
-        "status"
-    ] == "ok"
+    assert (
+        await call(
+            "write",
+            {"review_outcome": "no_gaps", "status": "passed", key: current},
+            phase="review",
+        )
+    )["status"] == "ok"
     assert not (publication_dir(publication_root) / "code-result.json").exists()
     before = evidence_snapshot(publication_root)
 
-    result = await call(operation, {"status": "passed", key: incoming})
+    result = await call(
+        operation,
+        {
+            **_CODE_RESULT,
+            key: incoming,
+        },
+    )
 
     assert (result["status"], evidence_snapshot(publication_root)) == (
         "conflicting",
@@ -54,7 +70,11 @@ async def test_missing_target_refuses_wrong_manifest_identity_without_mutation(
     key: str,
     value: str,
 ) -> None:
-    assert (await call("write", {"status": "passed"}, phase="review"))["status"] == "ok"
+    assert (
+        await call(
+            "write", {"review_outcome": "no_gaps", "status": "passed"}, phase="review"
+        )
+    )["status"] == "ok"
     manifest = publication_dir(publication_root) / "pipeline.json"
     state = read_object(manifest)
     state[key] = value
@@ -62,7 +82,12 @@ async def test_missing_target_refuses_wrong_manifest_identity_without_mutation(
     assert not (publication_dir(publication_root) / "code-result.json").exists()
     before = evidence_snapshot(publication_root)
 
-    result = await call(operation, {"status": "passed"})
+    result = await call(
+        operation,
+        {
+            **_CODE_RESULT,
+        },
+    )
 
     assert (result["status"], evidence_snapshot(publication_root)) == (
         "conflicting",
@@ -94,8 +119,13 @@ async def test_valid_missing_publication_replays_once_and_preserves_exact_eviden
     if setup == "initialized":
         assert (await call("init"))["status"] == "ok"
     elif setup == "review":
-        assert (await call("write", current, phase="review"))["status"] == "ok"
-    data = {"status": "passed", "value": "already computed", **incoming}
+        review = {"status": "passed", "review_outcome": "no_gaps", **current}
+        assert (await call("write", review, phase="review"))["status"] == "ok"
+    data = {
+        **_CODE_RESULT,
+        "value": "already computed",
+        **incoming,
+    }
     before = evidence_snapshot(publication_root)
 
     assert (await call("verify_result", data))["status"] == "missing"
@@ -130,7 +160,13 @@ async def test_missing_config_comparison_is_canonical_and_type_sensitive(
     current: object,
     incoming: object,
 ) -> None:
-    assert (await call("write", {key: current}, phase="review"))["status"] == "ok"
+    assert (
+        await call(
+            "write",
+            {"status": "passed", "review_outcome": "no_gaps", key: current},
+            phase="review",
+        )
+    )["status"] == "ok"
     before = evidence_snapshot(publication_root)
 
     result = await call(operation, {key: incoming})
@@ -146,7 +182,13 @@ async def test_missing_target_refuses_malformed_config_without_mutation(
     operation: str,
     malformed: object,
 ) -> None:
-    assert (await call("write", {}, phase="review"))["status"] == "ok"
+    assert (
+        await call(
+            "write",
+            {"status": "passed", "review_outcome": "no_gaps"},
+            phase="review",
+        )
+    )["status"] == "ok"
     manifest = publication_dir(publication_root) / "pipeline.json"
     state = read_object(manifest)
     state["config"] = malformed

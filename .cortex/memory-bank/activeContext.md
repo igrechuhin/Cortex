@@ -3,6 +3,37 @@
 
 **This file records completed work only.** For current status and upcoming work see [roadmap.md](roadmap.md).
 
+## Completed Work (2026-12-25)
+
+- ✅ **Maintain Markdown links during plan archival and restore** - COMPLETE (2026-12-25) - <!-- memory_type: status -->
+All five plan move paths now update outgoing links and incoming Markdown references in the recovery transaction. A fresh local MCP run passed 407 selected tests using a temporary index matching the checked-out Synapse revision. The public MCP smoke verified completion, identical retry and bulk archival across categories.
+
+- ✅ **Repair existing links to archived plans** - COMPLETE (2026-12-25) - <!-- memory_type: status -->
+The plan tool can preview or repair broken Markdown links to uniquely identified archived plans. It supports a target slug, an optional preview digest, conflict checks and rollback. Verified apply and a second unchanged run through local MCP on temporary documents.
+
+- ✅ **Enforce typed workflow phase contracts (PARTIAL)** - COMPLETE (2026-12-25) - <!-- memory_type: status -->
+Validated handoff evidence, separated tasks and configuration, exposed contract guidance and preserved replay. All 381 selected tests passed. The third focused gate flagged one overlong fixture. Step 3 still requires skill-pack binding and predicate validation.
+
+- ✅ **Enforce typed workflow phase contracts** - COMPLETE (2026-12-25) - Validated phase inputs, results and resume outcomes against 28 built-in contracts. Checked skill-pack bindings before dispatch, removed arbitrary predicate evaluation and verified compatibility with exact receipt replay.
+
+- ✅ **Execute workflow scenarios with deterministic stubs** - COMPLETE (2026-12-25) - Executed Do, Commit and Fix with deterministic call and artifact checks. Blocked selection now stops before implementation. A second MCP process recovered interrupted finalization without repeating completed work. All 199 selected checks and 9,472 full-suite tests passed.
+
+- ✅ **Bind pipeline resume to workflow identity (PARTIAL)** - COMPLETE (2026-12-25) - <!-- memory_type: status -->
+Implemented versioned run identity, attempt and decision evidence, passive inspection, guarded resume and authorized fresh runs. Recovery scenarios including two real restarts passed. The full gate timed out on four memory query tests. Confirm the full gate, review all eight criteria and finalize.
+
+- ✅ **Bind pipeline resume to workflow identity** - COMPLETE (2026-12-25) - Verified exact workflow recovery with two real MCP restarts, original attempts and deadlines, source and selection checks, passive inspection, and separately authorized fresh runs. All eight criteria and 9,509 tests passed.
+
+- ✅ **Preview Do and Commit decisions** - COMPLETE (2026-12-25) - Added passive Do and Commit previews with plan selection, acceptance conditions, staged scope, ordered checks and explicit runtime unknowns. Verified both public requests preserve project state and the Git index. All four criteria and 9,531 tests passed.
+
+- ✅ **Show read-only pipeline run timelines** - COMPLETE (2026-12-25) - Added passive run timelines, bounded live event reads and correlated tool activity. Confirmed all nine criteria, including history after cleanup, with 9,566 passing tests.
+
+- ✅ **Diagnose Cortex environment readiness (PARTIAL)** - COMPLETE (2026-12-25) - <!-- memory_type: status -->
+Added passive readiness reporting for Cortex and Synapse versions, live tool and phase availability, active adapter, executable permissions and timeout sources. Fresh stdio confirmed unchanged files and 14 tools. Two empty-workspace tests timed out during ancestor scans. Fix the scans, verify the full suite and review all four criteria.
+
+- ✅ **Diagnose Cortex environment readiness** - COMPLETE (2026-12-25) - Added passive Cortex and Synapse compatibility, workflow capabilities, adapter, executable and timeout diagnostics. Verified unchanged health fields and 14 tools, a bounded redacted response and no workspace changes. All four criteria and 9,608 tests passed.
+
+- ✅ **Document Cortex workflows with reproducible demos** - COMPLETE (2026-12-25) - Linked thirteen workflow examples from the README and checked their results in two isolated runs. Verified recovery choices, Swift test decisions and rejection of incorrect documentation. All six criteria and 9,615 tests passed.
+
 ## Completed Work (2026-12-04)
 
 - ✅ **Keep Cortex Commit running through authorized phases** - COMPLETE (2026-12-04) - Published commit procedure carries authorized preparation, polling, targeted repair, and bounded rechecks through the same turn. Focused verification passed for packaging, workflow, and native gate.

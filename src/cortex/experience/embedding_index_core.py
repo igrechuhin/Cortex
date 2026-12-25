@@ -9,6 +9,7 @@ the plan's risk table (add an ANN index only if measured p95 exceeds target).
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from cortex.experience.embedding_math import (
@@ -28,7 +29,9 @@ class EmbeddingIndexCore:
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as connection:
+        # AI: leaving a writer open until garbage collection can trigger a WAL
+        # checkpoint during an unrelated passive history read.
+        with closing(self._connect()) as connection:
             migrate_embeddings(connection)
 
     @property
@@ -51,7 +54,7 @@ class EmbeddingIndexCore:
             encoder_version = excluded.encoder_version,
             created_at = excluded.created_at
         """
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             _ = connection.execute(
                 query,
                 (
@@ -66,7 +69,7 @@ class EmbeddingIndexCore:
         return record
 
     def get(self, task_id: str) -> TaskEmbeddingRecord | None:
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             row = connection.execute(
                 "SELECT * FROM task_embeddings WHERE task_id = ?", (task_id,)
             ).fetchone()
@@ -88,7 +91,7 @@ class EmbeddingIndexCore:
         (encoder version changed since indexing) are skipped rather than
         raising, per the plan's embedding-drift mitigation.
         """
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             rows = connection.execute("SELECT * FROM task_embeddings").fetchall()
         scored: list[ScoredTaskEmbedding] = []
         for row in rows:

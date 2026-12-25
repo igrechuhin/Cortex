@@ -193,11 +193,9 @@ def test_evaluation_workflow_run_failure_skips_downstream() -> None:
     # Assert — run failed; analyse and store skipped (condition on store uses analyse ctx)
     run_phase = next(p for p in result.phases if p.name == "run")
     assert run_phase.passed is False
-    # manage_file should not have been called for read (analyse) or write (store)
-    # because the condition on store will evaluate against missing analyse ctx
-    # and analyse runs but passes False back — downstream store is conditioned
-    # Note: analyse will run (no condition on it), but store is conditioned
-    # The workflow still proceeds through all phases; store condition is what gates it
+    assert downstream_calls == []
+    assert not result.passed
+    assert all(phase.skipped for phase in result.phases[1:])
 
 
 def test_evaluation_manifest_loads_with_workflow() -> None:

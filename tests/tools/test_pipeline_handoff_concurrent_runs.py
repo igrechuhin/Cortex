@@ -45,6 +45,7 @@ from cortex.tools.session.pipeline_handoff_session import (
     live_sibling_owner_ids,
 )
 from cortex.tools.session.start_tools import scan_incomplete_pipeline_entries
+from tests.tools.pipeline_handoff_test_support import seed_recoverable_selection
 
 _ENV_KEY = "CORTEX_PIPELINE_SESSION_ID"
 _AGENT_ENV_KEY = "CORTEX_SESSION_ID"
@@ -60,7 +61,7 @@ _CHILD_RUN_SCRIPT = (
     "root, ready = (Path(a) for a in sys.argv[1:3])\n"
     "result = json.loads(op_init(root, 'implement', None))\n"
     "if len(sys.argv) > 3:\n"
-    "    op_write_result(root, 'implement', 'select', '{\"status\": \"complete\"}')\n"
+    '    op_write_result(root, \'implement\', \'select\', \'{"status": "complete", "selected_step": "demo"}\')\n'
     "pending = ready.with_suffix('.tmp')\n"
     "pending.write_text(result['session_id'])\n"
     "pending.replace(ready)\n"
@@ -305,7 +306,12 @@ def test_restart_after_owner_death_adopts_incomplete_run(tmp_path: Path) -> None
     """A fresh process resumes the dead-owned incomplete run, not a new one."""
     # Arrange: run one phase, then simulate the owning process dying.
     run_id = json.loads(op_init(tmp_path, "implement", None))["session_id"]
-    _ = op_write_result(tmp_path, "implement", "select", '{"status": "complete"}')
+    _ = op_write_result(
+        tmp_path,
+        "implement",
+        "select",
+        '{"selected_step": "test task", "status": "complete"}',
+    )
     registry = _read_registry(tmp_path)
     registry[run_id] = _entry([_dead_pid()])
     _write_registry(tmp_path, registry)
@@ -339,7 +345,12 @@ def test_completed_run_is_not_adopted(tmp_path: Path) -> None:
     """Only incomplete runs are adoptable; a cleared run mints fresh."""
     # Arrange: complete and clear the run, then kill its recorded owner.
     run_id = json.loads(op_init(tmp_path, "implement", None))["session_id"]
-    _ = op_write_result(tmp_path, "implement", "select", '{"status": "complete"}')
+    _ = op_write_result(
+        tmp_path,
+        "implement",
+        "select",
+        '{"selected_step": "test task", "status": "complete"}',
+    )
     _ = op_clear(tmp_path, "implement")
     _write_registry(
         tmp_path,
@@ -377,7 +388,7 @@ def test_stale_registry_entry_is_not_adopted(tmp_path: Path) -> None:
 def test_passive_resolution_never_mutates_state(tmp_path: Path) -> None:
     """mint=False mirrors adoption without writing env or registry."""
     # Arrange: an adoptable dead-owned incomplete run exists.
-    _record_running_phase(tmp_path, "gone")
+    seed_recoverable_selection(tmp_path, "gone")
     _write_registry(
         tmp_path,
         {"gone": _entry([_dead_pid()])},
@@ -418,7 +429,7 @@ def test_resume_never_attaches_live_sibling_run(tmp_path: Path) -> None:
 def test_brief_hides_live_sibling_runs(tmp_path: Path) -> None:
     """The session brief only offers runs no live sibling owns."""
     # Arrange: one dead-owned and one live-sibling-owned incomplete run.
-    _record_running_phase(tmp_path, "gone")
+    seed_recoverable_selection(tmp_path, "gone")
     _record_running_phase(tmp_path, "sib")
     with _live_foreign_pid() as pid:
         _write_registry(
@@ -445,8 +456,8 @@ def test_brief_hides_live_sibling_runs(tmp_path: Path) -> None:
 
 def _seed_two_dead_runs(root: Path) -> None:
     """Fresher 'newer' and older 'older' dead-owned incomplete implement runs."""
-    _record_running_phase(root, "older")
-    _record_running_phase(root, "newer")
+    seed_recoverable_selection(root, "older")
+    seed_recoverable_selection(root, "newer")
     _write_registry(
         root,
         {
@@ -515,7 +526,7 @@ def test_explicit_resume_refusal_falls_back(tmp_path: Path) -> None:
 def test_contended_adoption_single_winner(tmp_path: Path) -> None:
     """N racing fresh processes: exactly one adopts the dead run, rest mint."""
     # Arrange: one dead-owned incomplete run; four children with no barrier.
-    _record_running_phase(tmp_path, "race")
+    seed_recoverable_selection(tmp_path, "race")
     _write_registry(tmp_path, {"race": _entry([_dead_pid()])})
     spawned: list[tuple[subprocess.Popen[bytes], Path, Path]] = []
     ids: list[str] = []
@@ -545,7 +556,7 @@ def test_claim_lock_timeout_refuses_adoption(
 ) -> None:
     """A held claim lock makes adoption fail closed into a fresh mint."""
     # Arrange: adoptable dead-owned run; another process holds the claim lock.
-    _record_running_phase(tmp_path, "locked")
+    seed_recoverable_selection(tmp_path, "locked")
     _write_registry(tmp_path, {"locked": _entry([_dead_pid()])})
     lock_file = _registry_path(tmp_path).with_suffix(".json.lock")
     _ = lock_file.write_text("", encoding="utf-8")
@@ -571,7 +582,7 @@ def test_unregistrable_inherited_env_id_switches_fresh(
 ) -> None:
     """An inherited id that cannot be registered is dropped before any write."""
     # Arrange: dead parent's run; this process inherits its env id.
-    _record_running_phase(tmp_path, "orphan")
+    seed_recoverable_selection(tmp_path, "orphan")
     _write_registry(tmp_path, {"orphan": _entry([_dead_pid()])})
     os.environ[_ENV_KEY] = "orphan"
     lock_file = _registry_path(tmp_path).with_suffix(".json.lock")
@@ -588,7 +599,7 @@ def test_unregistrable_inherited_env_id_switches_fresh(
     # Assert: switched to a fresh id before writing anything under the old.
     assert switched != "orphan"
     assert os.environ[_ENV_KEY] == switched
-    assert not (tmp_path / ".cortex" / ".session" / "orphan" / "implement").exists()
+    assert set(_state_phases(tmp_path, "orphan")) == {"select"}
 
     # Act: a later fresh claimant recovers the (writer-less) original run.
     ready = tmp_path / "ready-claimant.json"
@@ -603,7 +614,7 @@ def test_unregistrable_inherited_env_id_switches_fresh(
 def test_resume_binds_identity_to_reported_pipeline_run(tmp_path: Path) -> None:
     """resume(implement) never latches a fresher OTHER-pipeline run."""
     # Arrange: fresher dead quality run, older dead implement run.
-    _record_running_phase(tmp_path, "irun", pipeline="implement")
+    seed_recoverable_selection(tmp_path, "irun")
     _record_running_phase(tmp_path, "qrun", pipeline="quality")
     _write_registry(
         tmp_path,
@@ -622,7 +633,12 @@ def test_resume_binds_identity_to_reported_pipeline_run(tmp_path: Path) -> None:
     assert os.environ[_ENV_KEY] == "irun"
 
     # Act: the process continues the resumed run.
-    _ = op_write_result(tmp_path, "implement", "code", '{"status": "complete"}')
+    _ = op_write_result(
+        tmp_path,
+        "implement",
+        "code",
+        '{"step_fully_complete": true, "files_changed": ["main.py"], "status": "complete"}',
+    )
 
     # Assert: the write continues the ORIGINAL run window, not a new one.
     assert "code" in _state_phases(tmp_path, "irun")
@@ -635,7 +651,7 @@ def test_resume_rebinds_when_fallback_owner_differs(tmp_path: Path) -> None:
     _reset_pipeline_env()
     minted = json.loads(op_init(tmp_path, "implement", None))["session_id"]
     # A dead-owned implement run appears afterwards (crashed sibling).
-    _record_running_phase(tmp_path, "late")
+    seed_recoverable_selection(tmp_path, "late")
     _write_registry(tmp_path, {"late": _entry([_dead_pid()])})
 
     # Act: resume falls back to "late", then must re-bind identity to it.
@@ -662,7 +678,12 @@ def test_resume_never_reports_unregistered_legacy_run(tmp_path: Path) -> None:
     assert latched != "legacy"
 
     # Act: the process continues writing under its effective id.
-    _ = op_write_result(tmp_path, "implement", "code", '{"status": "complete"}')
+    _ = op_write_result(
+        tmp_path,
+        "implement",
+        "code",
+        '{"step_fully_complete": true, "files_changed": ["main.py"], "status": "complete"}',
+    )
 
     # Assert: writes land under the latched id, never the legacy run.
     assert "code" in _state_phases(tmp_path, latched)
@@ -674,7 +695,7 @@ def test_resume_bind_refusal_keeps_writes_on_effective_id(
 ) -> None:
     """Claim-lock refusal during bind never yields a resumable foreign run."""
     # Arrange: registered dead-owned incomplete run; claim lock held elsewhere.
-    _record_running_phase(tmp_path, "regflict")
+    seed_recoverable_selection(tmp_path, "regflict")
     _write_registry(tmp_path, {"regflict": _entry([_dead_pid()])})
     lock_file = _registry_path(tmp_path).with_suffix(".json.lock")
     _ = lock_file.write_text("", encoding="utf-8")
@@ -694,7 +715,12 @@ def test_resume_bind_refusal_keeps_writes_on_effective_id(
     assert latched != "regflict"
 
     # Act: continuation writes stay on the effective id.
-    _ = op_write_result(tmp_path, "implement", "code", '{"status": "complete"}')
+    _ = op_write_result(
+        tmp_path,
+        "implement",
+        "code",
+        '{"step_fully_complete": true, "files_changed": ["main.py"], "status": "complete"}',
+    )
     assert "code" in _state_phases(tmp_path, latched)
 
 
@@ -720,7 +746,12 @@ def test_whole_op_claim_refusal_keeps_one_identity(
         assert manifest["session_id"] == result["session_id"]
 
         # Act: a subsequent write under continued refusal stays in place.
-        _ = op_write_result(tmp_path, "implement", "code", '{"status": "complete"}')
+        _ = op_write_result(
+            tmp_path,
+            "implement",
+            "code",
+            '{"step_fully_complete": true, "files_changed": ["main.py"], "status": "complete"}',
+        )
         assert (directory / "code-result.json").exists()
     finally:
         _ = lock_file.unlink(missing_ok=True)
@@ -804,7 +835,12 @@ def test_live_activity_refreshes_aged_entry(
 
     # Act: the still-alive connection starts a fresh run (refreshing the
     # stamp through live activity), then dies with its ownership record.
-    _ = op_write_result(tmp_path, "implement", "select", '{"status": "complete"}')
+    _ = op_write_result(
+        tmp_path,
+        "implement",
+        "select",
+        '{"selected_step": "test task", "status": "complete"}',
+    )
     refreshed = _read_registry(tmp_path)
     refreshed["X"]["owners"] = [{"pid": _dead_pid(), "host": platform.node()}]
     _write_registry(tmp_path, refreshed)
@@ -874,11 +910,11 @@ def test_successful_bind_losing_its_run_never_falls_back(
     """
     # Arrange: older dead run C, fresher dead-owned registered run B; the
     # selection query sees nothing (fresh mint), the plan queries see all.
-    _record_running_phase(tmp_path, "C")
+    seed_recoverable_selection(tmp_path, "C")
     # AI: store activity ties at second precision and the fallback sort is
     # stable, so B must be strictly fresher than C to be targeted first.
     time.sleep(1.1)
-    _record_running_phase(tmp_path, "B")
+    seed_recoverable_selection(tmp_path, "B")
     _write_registry(tmp_path, {"B": _entry([_dead_pid()])})
     from cortex.experience.resume import build_resume_plan, scan_incomplete_runs
 
@@ -901,5 +937,30 @@ def test_successful_bind_losing_its_run_never_falls_back(
     assert plan["resumable"] is False
     assert "no longer available" in str(plan["reason"])
     assert os.environ[_ENV_KEY] == "B"
-    _ = op_write_result(tmp_path, "implement", "code", '{"status": "complete"}')
+    _ = op_write_result(
+        tmp_path,
+        "implement",
+        "code",
+        '{"step_fully_complete": true, "files_changed": ["main.py"], "status": "complete"}',
+    )
     assert "code" in _state_phases(tmp_path, "B")
+
+
+def test_passive_usage_tracking_never_scans_recovery_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from cortex.core.pipeline_state import is_commit_pipeline_active
+    from cortex.experience.resume import scan_incomplete_runs
+
+    _seed_two_dead_runs(tmp_path)
+    _reset_pipeline_env()
+    spy = Mock(wraps=scan_incomplete_runs)
+    monkeypatch.setattr("cortex.experience.resume.scan_incomplete_runs", spy)
+
+    assert not is_commit_pipeline_active(tmp_path)
+    assert not spy.called
+    assert get_session_id(tmp_path, mint=False, pipeline="commit") == ""
+    assert spy.call_count == 1
+    assert _ENV_KEY not in os.environ

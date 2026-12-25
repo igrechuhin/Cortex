@@ -199,6 +199,186 @@ an existing local store. Existing Markdown operations logs remain readable.
 
 The operations do not stage, commit, rewrite history, or transfer LFS objects.
 
+### Inspect workflow readiness
+
+Use `pipeline_handoff(operation="diagnose")` without other arguments before
+starting a workflow. This passive query uses the server's current workspace
+and local tool visibility. It makes no client requests, starts no processes
+and writes no files. Keep using `cortex://health/connection` for transport
+health. Availability does not certify a passing quality gate.
+
+Read `text` for a compact summary. Each entry in `findings` contains
+`component`, `observed`, `expected`, `evidence`, `severity` and `remediation`.
+The response is limited to 32 findings and 16 KiB. It omits paths, tool
+arguments, unknown tool names, environment values and raw errors. Overall
+`status` gives precedence to `blocked`, then `warning`, `unknown` and
+`confirmed`, in that order.
+
+- Check the loaded Cortex version against the project's own Cortex version
+  or an exact Cortex dependency pin in `pyproject.toml`. A disagreement is
+  a warning. A missing pin or unsupported version syntax is unknown.
+- Compare the local Synapse HEAD with the staged submodule revision. This
+  reads a standard Git index (versions 2 and 3, SHA-1, up to 8 MiB).
+  Unsupported metadata stays unknown. Check local edits and separately
+  packaged prompts independently.
+- Check tool visibility for the current caller and the reported plan
+  operations, handoff operations and phase contracts. A hidden required tool
+  can block execution even when the server is healthy.
+- Check the detected adapter and the execute permission on its launchers.
+  Restore missing dependencies in the selected environment. Nested commands
+  inside scripts, module imports and tool behavior require separate checks.
+- Review the active session's checks task, then the project quality policy,
+  then the global 900-second default. A newer explicit Fix scope supersedes
+  Commit. Correct invalid values before execution. Diagnostics never recover
+  a different session to discover its settings.
+
+### Phase inputs and outcomes
+
+Ask `pipeline_handoff(operation="contract", pipeline="implement", phase="code")`
+for the current required task fields, required success evidence and allowed
+status spellings. The response comes from the models used at publication.
+For a code result, send an explicit status, a Boolean `step_fully_complete`
+and a list of paths in `files_changed`. A successful subtask with more work
+stays running. A review that found gaps stays failed for resume. Finalize
+with a retained roadmap entry stays open. Invalid results publish no event.
+
+Use `write_task` for inputs. The legacy `write` form for an implementation
+assignment without status, gate feedback and checks configuration also writes
+a task. Fix scope and coverage bootstrap writes also remain tasks.
+The Fix coverage result requires `final_coverage` and nonempty `tests_added`.
+Test success requires `pass_rate` of 1. The contract lists supported
+deferred outcomes, which remain pending and cannot certify completion.
+
+A config-only update cannot complete a phase. Receipt verification
+and exact replay still recognize earlier publications independently of the
+current requirements. A missing publication must meet the current contract.
+
+### Preview Do and Commit decisions
+
+Use `pipeline_handoff(operation="preview", pipeline="implement")` or
+`pipeline_handoff(operation="preview", pipeline="commit")` before initialization.
+Send arguments explicitly. If a bridge strips them, report that preview is
+unavailable and stop without writing a fallback task.
+
+| Command | Pipeline | Optional `data` |
+| --- | --- | --- |
+| `/cortex:do --preview` | `implement` | `{"skips":{"example":"Input missing"}}` |
+| `/cortex:commit --preview` | `commit` | `{"scope":"staged"}` |
+| `/cortex:commit --preview all` | `commit` | `{"scope":"all"}` |
+| `/cortex:commit --preview docs/design/example.md` | `commit` | `{"scope":"paths","paths":["docs/design/example.md"]}` |
+
+Read `text` for a summary or inspect `decisions` for each reason, evidence
+source and status. The response labels observed inputs, conditional actions
+and unavailable information. `workflow_digest` fingerprints the same sources
+and settings as initialization and includes the selected plan when present.
+Pass the same optional `data.workflow` dependencies and limits as for a real
+run. `side_effects_if_executed` describes a later authorized run.
+
+Do reports the next eligible plan, prerequisites and required criteria.
+Run-local exclusions use the same slug and reason pairs as the plan graph.
+Commit reports `staged_paths` and the ordered `checks` for the current index.
+Changing scope requires preparation before a final candidate can be known.
+Swift target selection can require executing the manifest. Receipt reuse
+requires runtime proof. Preview does neither and explains the fallback.
+
+Neither preview creates a run, changes the index, initiates checks or grants
+permission. Selection and verification run again when requested. Commit
+and publication each require separate approval.
+
+### Recover a workflow run
+
+`pipeline_handoff(operation="init", pipeline="implement")` returns a connection
+`session_id` and a distinct execution `run_id`. A repeated initialization
+keeps both IDs and the original deadline. The server fingerprints the phase
+contracts, active workflow schema and its parents, and the matching workflow
+and prompt in Synapse. For packaged workflows, point `CORTEX_WORKFLOW_ROOT`
+at the loaded prompt directory. Declare additional prompt dependencies in
+`workflow.prompt_sources` relative to that directory. An explicitly configured
+directory must supply the matching workflow or prompt. Declare loaded project
+dependencies and limits when starting,
+for example `data={"workflow":{"sources":["guide.md"],"retry_limit":2,"timeout_seconds":300}}`.
+The default allowance is three retries per phase and a four-hour deadline.
+Recording stores paths, fingerprints, control decisions and evidence references
+in the local experience database. Missing identity or evidence prevents resume.
+
+- `inspect` with `data={"run_id":"…"}` reads a run without claiming ownership,
+  executing work or sweeping expired sessions. It remains available after cleanup.
+- `resume` with the same ID checks the original execution, ownership, deadline,
+  selected plan or staged candidate, source targets, results and event history.
+  Follow `completed_phases` only if `resumable` is true. Legacy completions are
+  visible as `observed_completed_phases`. The query never launches a worker.
+- `mark_running` can register a local `worker_pid` and a single local
+  `create_path` when creation of that initially absent file is the entire
+  effect. The default worker is the server process. Recovery reports
+  `interrupted` when the worker is gone. For a retry, the original file must
+  still be absent and the next attempt must name the same output. Active
+  workers, unknown effects, failed frontiers and exhausted budgets require
+  reconciliation. Ordered Commit keeps its own receipt and authorization checks.
+- `rerun` needs a new scope, the previous run ID and an approval ID. The host
+  administrator supplies a matching row in the JSON array at
+  `/etc/cortex-workflow-reruns.json` with `run_id`, `scope`, `approval_id`,
+  `project_root`, `pipeline`, UTC `expires_at` and matching optional `workflow`.
+  One fresh execution per predecessor gets a new identity and empty phases.
+  The new selection must match the authorized scope. Cortex records the
+  selected plan when selection completes, including after a running marker.
+  No approval or prior completion transfers to the new execution.
+
+### Inspect a pipeline timeline
+
+Call `pipeline_handoff(operation="timeline", pipeline="implement")` to inspect
+the current connection's run. Use the explicit operation even if there is a
+task waiting. Reading the timeline never starts a run, claims ownership or
+runs recovery. Save the execution `run_id` returned by `init` for later use.
+All examples below use the same operation and pipeline.
+
+| Request in `data` | What to expect |
+| --- | --- |
+| `{"limit":4}` | A live run's first four attempts, the first unresolved blocker, and compact `text` |
+| `{"run_id":"<execution ID>"}` | Retained decisions after `clear`, including a `cleared` lifecycle and each observed outcome |
+| `{"run_id":"00000000000000000000000000000000"}` | `unavailable` if this project has no matching execution |
+| `{"view":"tools","run_id":"<execution ID>","attempt_id":"<attempt ID>"}` | Recorded calls for that attempt, or an explicit message when unavailable |
+| `{"view":"stream","run_id":"<live execution ID>"}` | New phase events in file order, a byte cursor and the count of unread bytes |
+
+Pass the returned `cursor` unchanged in the next request for the same view,
+run and attempt. Pages default to 12 rows and accept 1 through 24. Each
+response is limited to 64 KiB. A null cursor ends an attempt or tool list.
+The stream keeps its cursor at the last complete line. Each poll reads at most
+32 KiB of events plus two 128-byte integrity checks. A partial line waits for
+the next poll, including a split UTF-8 character. An oversized line, a stale
+cursor, rotation or truncation reports `discontinuity`. Stop consuming that
+stream and inspect the retained attempts by run ID before starting a new
+stream. Discard the previous stream view to avoid duplicate display.
+
+Attempts appear in order of first observation. `measured` requires an observed
+start and finish. `elapsed` is the time since a live start. `unknown` indicates
+a missing or inconsistent boundary. Retry, reuse and invalidation reasons
+come from recorded transitions. Changes to the workflow or project settings
+do not cause a replay. Older runs without the history index are unavailable.
+
+A summary shows counts only. Tool details require a single unambiguous running
+attempt on this server and use the recorded run, step, attempt and call IDs.
+A missing finish is labeled incomplete. `returned` describes the tool call,
+without certifying the requested work. Names come from an allowlist. Arguments,
+results, paths, commands and error bodies are omitted.
+
+### Skill workflow conditions
+
+Sequential skill execution validates all tool names, operations, argument
+bindings and declared output sources before the first call. A dependent
+phase may use a conditional producer only under the same condition.
+A required failure stops dispatch. Missing values and type mismatches
+are errors. In particular, the compatibility syntax `not step.get('flag', True)`
+requires an actual Boolean flag. The other supported predicates are the
+Boolean constants, `field == True` or `field == False` for local results,
+and `step.get('status') == 'success'` for upstream results.
+The quality workflow retries a failed check after one autofix. A running
+gate stops the workflow before autofix. Resume the pending gate separately.
+
+The bundled evaluation workflow requires an unregistered evaluation tool.
+Planning expects a plan filename and title that the create operation does
+not return. Refactoring expects file analysis from the thinking tool.
+Each of these workflows returns a diagnostic with zero executions.
+
 ### Exact phase-result publication
 
 `pipeline_handoff(operation="write", pipeline="implement", phase="code", data=payload)`
@@ -1410,6 +1590,60 @@ changed retry parameters or an existing archive destination are rejected. The
 public `archive_path` remains absolute; persisted operation records store only
 validated project-relative paths. Terminal recovery records are bounded, and
 records requiring manual recovery are retained.
+
+---
+
+### Link maintenance during plan moves
+
+`complete` with a plan file, `archive_completed`, `archive_cancelled`,
+`archive_plan`, and `restore_plan` update links as part of each move.
+Cortex resolves outgoing links from the old plan directory and writes paths
+relative to the new directory. It also retargets incoming Markdown links in
+other active and archived plans, the memory bank, editable wiki pages, and
+authored project documentation. A bulk run processes one plan at a time so
+mutual links follow both moves, even across different archive categories.
+
+The rewrite uses resolved project paths. It preserves link labels, titles,
+queries, fragments, external URLs, and code examples. It leaves unrelated
+broken references alone. Generated files, dependency trees, runtime history,
+and immutable wiki source snapshots stay outside the editable inventory.
+A verified acceptance baseline follows changes to path spelling in a sealed
+definition. This operation cannot repair an invalid or missing baseline.
+
+Cancellation and reversible previews list additional referring documents in
+`reference_updates`. Apply discovers references again under the completion
+lock. Each changed document participates in conflict checks and rollback.
+No separate document patch is needed for these link updates.
+
+---
+
+### plan(operation="repair_archive_links")
+
+Use this operation for links broken by earlier moves. Omit `content` for a
+read-only preview. To restrict the destination to one archived plan, pass
+its exact `slug` without the extension. The default covers all archived plans.
+
+```python
+await plan(operation="repair_archive_links")
+await plan(operation="repair_archive_links", content='{"dry_run":false}')
+```
+
+Apply scans again under the plan completion lock and repairs all unambiguous
+matches. For an exact preview, also pass the returned `preview_digest` as
+`expected_preview_digest` in the apply JSON. If the proposed changes differ,
+Cortex stops before writing. Each replacement checks the document's bytes.
+A failed write or target verification triggers rollback of the earlier edits
+and reports any conflicting external changes. Repeating a successful repair
+leaves the corrected links alone.
+
+The scanner checks missing Markdown destinations in the editable inventory
+described above, including sibling links inside archived plans. It requires
+a plan path and one matching archived identity. It skips working links,
+external URLs, code examples, and unrelated files with the same name.
+It preserves link labels, fragments, queries, and plan lifecycle state.
+The report includes file and link counts and the first 100 entries each in
+`repairs` and `unresolved`, with document paths and line numbers.
+Ambiguous identities and missing targets remain unchanged.
 
 ---
 

@@ -75,7 +75,7 @@ async def _run_commit_round_trip_checks_phase() -> None:
         operation="write_result",
         pipeline="commit",
         phase="checks",
-        data='{"status": "passed", "coverage": 0.94, "fix_iterations": 0}',
+        data='{"preflight_passed": true, "status": "passed", "coverage": 0.94, "fix_iterations": 0}',
     )
 
 
@@ -108,7 +108,7 @@ class TestDataCoercion:
                 operation="write_result",
                 pipeline="commit",
                 phase="verify",
-                data={"status": "passed", "roadmap_check": "passed"},  # type: ignore[arg-type]
+                data={"status": "passed", "roadmap_check": "passed", "progress_check": "passed"},  # type: ignore[arg-type]
             )
         )
         assert result["status"] == "ok"
@@ -362,7 +362,7 @@ class TestStalePipelineExpiry:
             operation="write",
             pipeline="implement",
             phase="select",
-            data='{"status": "complete"}',
+            data='{"selected_step": "test task", "status": "complete"}',
         )
         # AI: simulates a redundant init call happening mid-run (e.g. a
         # retried tool call or stale routing state) between two phase writes.
@@ -371,7 +371,7 @@ class TestStalePipelineExpiry:
             operation="write",
             pipeline="implement",
             phase="code",
-            data='{"status": "passed"}',
+            data='{"step_fully_complete": true, "files_changed": ["main.py"], "status": "passed"}',
         )
         result = json.loads(
             await pipeline_handoff(operation="read", pipeline="implement")
@@ -390,7 +390,7 @@ class TestStalePipelineExpiry:
             operation="write",
             pipeline="commit",
             phase="preflight",
-            data='{"status": "complete"}',
+            data='{"snapshot_ref": "refs/cortex/checkpoints/example", "status": "complete"}',
         )
         result = json.loads(
             await pipeline_handoff(
@@ -419,7 +419,7 @@ class TestStalePipelineExpiry:
             operation="write",
             pipeline="commit",
             phase="preflight",
-            data='{"status": "complete"}',
+            data='{"snapshot_ref": "refs/cortex/checkpoints/example", "status": "complete"}',
         )
         pdir = pipeline_dir(tmp_path, "commit")
         sfile = state_path(pdir)
@@ -472,6 +472,25 @@ class TestZeroArgFallback:
         result = json.loads(await pipeline_handoff())
         assert result["status"] == "ok"
         assert "pipeline_dir" in result
+
+    async def test_zero_arg_implement_assignment_survives_routing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._setup(monkeypatch, tmp_path)
+        self._write_session_config(
+            tmp_path,
+            {
+                "pipeline": "implement",
+                "phase": "code",
+                "operation": "write",
+                "selected_step": "Contract validation",
+            },
+        )
+
+        result = json.loads(await pipeline_handoff())
+
+        assert "task_file" in result
+        assert not any(tmp_path.rglob("code-result.json"))
 
     async def test_zero_arg_read_uses_session_config_pipeline(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -627,6 +646,7 @@ class TestRoutingKeysInData:
                 "phase": "select",
                 "pipeline": "implement",
                 "status": "complete",
+                "selected_step": "demo",
             },
         )
         from cortex.tools.session.pipeline_handoff_io import pipeline_dir, result_path
@@ -666,7 +686,7 @@ class TestRoutingKeysInData:
                 operation="write",
                 pipeline="implement",
                 phase="select",
-                data='{"status": "complete"}',
+                data='{"selected_step": "test task", "status": "complete"}',
             )
         )
         # Gate check: no separate pipeline_handoff(operation="read") needed

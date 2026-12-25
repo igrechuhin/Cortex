@@ -1,7 +1,7 @@
 {
   "name": "quality",
   "description": "Code quality operations: pre-commit checks, auto-fix, and validation.",
-  "tools": ["run_quality_gate", "validate", "autofix"],
+  "tools": ["run_quality_gate", "autofix"],
   "when_to_use": "Before commit, after code changes, to fix lint/format/type errors or run validation (schema, roadmap_sync).",
   "workflow_sequences": [
     "run_quality_gate() → autofix() if needed",
@@ -11,11 +11,10 @@
   "example_invocations": [
     "run_quality_gate()",
     "autofix()",
-    "validate(check_type=\"roadmap_sync\")",
     "skill_pack(operation=\"execute\", pack_name=\"quality\")"
   ],
   "troubleshooting_tips": [
-    "Run run_quality_gate() to get lint, format, type_check in one call.",
+    "A running gate pauses execution. Resume the pending gate before attempting another workflow.",
     "If autofix() fails with connection error, retry once; then rely on run_quality_gate() for gates.",
     "Use skill_pack(operation=\"execute\", pack_name=\"quality\") for the full gate→autofix→gate retry loop without manual orchestration."
   ],
@@ -26,7 +25,7 @@
       {
         "name": "gate_1",
         "tool": "run_quality_gate",
-        "required": true,
+        "required": false,
         "max_iterations": 1,
         "outputs": ["preflight_passed", "status"],
         "success_condition": "preflight_passed == True"
@@ -36,8 +35,7 @@
         "tool": "autofix",
         "required": false,
         "condition": "not gate_1.get('preflight_passed', True)",
-        "retry_condition": "not gate_1.get('preflight_passed', True)",
-        "max_iterations": 3,
+        "max_iterations": 1,
         "outputs": ["status"]
       },
       {

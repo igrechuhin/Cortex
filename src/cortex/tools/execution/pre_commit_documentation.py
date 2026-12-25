@@ -46,10 +46,17 @@ class DocumentationCommitVerdict(BaseModel):
 
 def _git(root: Path, *args: str) -> bytes:
     return subprocess.check_output(
-        ["git", "--no-replace-objects", "--no-optional-locks", *args],
+        [
+            "git",
+            "--no-replace-objects",
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            *args,
+        ],
         cwd=root,
         stderr=subprocess.DEVNULL,
-        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"},
         timeout=10,
     )
 
@@ -94,7 +101,9 @@ def _verified_document(root: Path, metadata: bytes, raw_path: bytes) -> str:
     return relative
 
 
-def _tree_diff(root: Path, head: str, tree: str) -> bytes:
+def staged_changes(root: Path, *, revisions: tuple[str, str] | None = None) -> bytes:
+    """Read the index directly for previews and the exact verified tree for Commit."""
+    comparison = revisions if revisions is not None else ("--cached",)
     return _git(
         root,
         "diff",
@@ -105,8 +114,7 @@ def _tree_diff(root: Path, head: str, tree: str) -> bytes:
         "--ignore-submodules=none",
         "--no-relative",
         "--no-abbrev",
-        head,
-        tree,
+        *comparison,
         "--",
     )
 
@@ -119,7 +127,15 @@ def documentation_commit_paths(
         root = root.resolve(strict=True)
         if candidate.root != str(root) or candidate.tree is None:
             return ()
-        raw = _tree_diff(root, candidate.head, candidate.tree)
+        raw = staged_changes(root, revisions=(candidate.head, candidate.tree))
+        return documentation_paths_from_diff(root, raw)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return ()
+
+
+def documentation_paths_from_diff(root: Path, raw: bytes) -> tuple[str, ...]:
+    """Use the same staged paths, blobs and modes for execution and preview."""
+    try:
         if not raw.endswith(b"\0"):
             return ()
         fields = raw.split(b"\0")[:-1]

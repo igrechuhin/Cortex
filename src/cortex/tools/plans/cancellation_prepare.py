@@ -13,7 +13,7 @@ from cortex.core.plan_identity import build_plan_identity_index
 from cortex.core.plan_metadata import read_frontmatter_fields, read_plan_status_metadata
 from cortex.tools.files.artifact_migration_links import rewrite_links
 from cortex.tools.files.document_patch_operations import document_metadata_bytes
-from cortex.tools.models_base import StrictBaseModel
+from cortex.tools.plans.archive_links import relocated_markdown
 from cortex.tools.plans.completion_transaction_io import (
     read_required_text,
     validate_contained_path,
@@ -22,6 +22,7 @@ from cortex.tools.plans.completion_transaction_models import (
     CancellationRequest,
     CompletionFileKey,
     PreparedCompletionFile,
+    PreparedPlanArchive,
 )
 from cortex.tools.plans.completion_transaction_prepare import plan_archive_paths
 from cortex.tools.plans.entries_content import remove_line_at
@@ -35,15 +36,6 @@ _STATUS = re.compile(
     + rb"[ \t]*(?:#[^\r\n]*)?\r?$",
     re.IGNORECASE | re.MULTILINE,
 )
-
-
-class PreparedCancellation(StrictBaseModel):
-    """Validated paths and byte-preserving edits shared by preview and apply."""
-
-    source: Path
-    destination: Path
-    files: list[PreparedCompletionFile]
-    roadmap_line_removed: int | None
 
 
 def _validate_identity(source: Path, destination: Path) -> None:
@@ -123,17 +115,15 @@ def _prepare_plan(
     _validate_identity(source, destination)
     before = read_required_text(source, source.parent, exact=True)
     after_status = _cancel_status(before.encode(), request.expected_sha256)
-    after = rewrite_links(
-        after_status, source, destination, {source: destination}, root
-    )
+    after = relocated_markdown(root, source, after_status.decode(), source, destination)
     return PreparedCompletionFile(
-        key=CompletionFileKey.PLAN, path=source, before=before, after=after.decode()
+        key=CompletionFileKey.PLAN, path=source, before=before, after=after
     )
 
 
 def prepare_cancellation(
     root: Path, request: CancellationRequest
-) -> PreparedCancellation:
+) -> PreparedPlanArchive:
     """Calculate an archive move and exact-path roadmap update without writing."""
     source, destination = plan_archive_paths(root, request)
     assert source is not None and destination is not None
@@ -145,7 +135,7 @@ def prepare_cancellation(
     roadmap_after, line = rewrite_cancelled_roadmap(
         roadmap_before, roadmap, source, destination, root
     )
-    return PreparedCancellation(
+    return PreparedPlanArchive(
         source=source,
         destination=destination,
         files=[

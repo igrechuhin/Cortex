@@ -121,7 +121,7 @@ class TestConcurrentPhaseWritesDoNotLosePhases:
                 project_root,
                 pipeline,
                 "code",
-                '{"status": "completed"}',
+                '{"step_fully_complete": true, "files_changed": ["main.py"], "status": "completed"}',
             )
 
         def write_client_b() -> None:
@@ -129,7 +129,7 @@ class TestConcurrentPhaseWritesDoNotLosePhases:
                 project_root,
                 pipeline,
                 "review",
-                '{"status": "completed"}',
+                '{"review_outcome": "no_gaps", "status": "completed"}',
             )
 
         thread_a = threading.Thread(target=write_client_a)

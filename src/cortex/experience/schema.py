@@ -4,7 +4,50 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
+
+# AI: keep the live lookup separate from the recovery body. Polling a growing
+# log must not deserialize the entire transition history on every request.
+_CREATE_WINDOWS = """
+CREATE TABLE IF NOT EXISTS workflow_windows (
+    run_id TEXT PRIMARY KEY REFERENCES workflow_runs(run_id),
+    project TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    pipeline TEXT NOT NULL,
+    ended TEXT,
+    worker INTEGER,
+    step_id TEXT,
+    attempt_id TEXT
+)
+"""
+
+_CREATE_ACTIVE_INDEX = """
+CREATE INDEX IF NOT EXISTS active_workflows
+ON workflow_windows(project, owner, pipeline) WHERE ended IS NULL
+"""
+
+_CREATE_CALLS = """
+CREATE TABLE IF NOT EXISTS workflow_calls (
+    run_id TEXT NOT NULL REFERENCES workflow_runs(run_id),
+    step_id TEXT NOT NULL,
+    attempt_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    started TEXT NOT NULL,
+    finished TEXT,
+    outcome TEXT,
+    PRIMARY KEY (run_id, step_id, attempt_id, call_id)
+)
+"""
+
+_CREATE_WORKFLOW_RUNS = """
+CREATE TABLE IF NOT EXISTS workflow_runs (
+    run_id TEXT PRIMARY KEY,
+    rerun_of TEXT UNIQUE,
+    body TEXT NOT NULL,
+    checksum TEXT NOT NULL
+)
+"""
 
 _CREATE_SCHEMA_VERSION = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -86,6 +129,10 @@ def migrate(connection: sqlite3.Connection) -> None:
     _ = connection.execute("PRAGMA journal_mode=WAL")
     for statement in (
         _CREATE_SCHEMA_VERSION,
+        _CREATE_WORKFLOW_RUNS,
+        _CREATE_WINDOWS,
+        _CREATE_ACTIVE_INDEX,
+        _CREATE_CALLS,
         _CREATE_TASKS,
         _CREATE_SESSIONS,
         _CREATE_NODES,

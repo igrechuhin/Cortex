@@ -17,7 +17,14 @@ from tests.tools.phase_result_test_support import (
 
 pytestmark = pytest.mark.asyncio
 pytest_plugins = ("tests.tools.phase_result_test_support",)
-DATA = {"status": "passed", "value": 1, "force_fresh": True, "test_timeout": 600}
+DATA = {
+    "step_fully_complete": True,
+    "files_changed": ["main.py"],
+    "status": "passed",
+    "value": 1,
+    "force_fresh": True,
+    "test_timeout": 600,
+}
 
 
 @pytest.mark.parametrize(

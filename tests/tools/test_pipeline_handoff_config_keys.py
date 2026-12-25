@@ -28,7 +28,7 @@ class TestConfigKeysSeparation:
             operation="write_result",
             pipeline="commit",
             phase="checks",
-            data='{"status": "passed", "coverage": 0.92, "force_fresh": true}',
+            data='{"preflight_passed": true, "status": "passed", "coverage": 0.92, "force_fresh": true}',
         )
         state = json.loads(
             await pipeline_handoff(operation="read_state", pipeline="commit")
@@ -50,7 +50,7 @@ class TestConfigKeysSeparation:
             operation="write_result",
             pipeline="commit",
             phase="checks",
-            data='{"status": "passed", "test_timeout": 600}',
+            data='{"preflight_passed": true, "status": "passed", "test_timeout": 600}',
         )
         state = json.loads(
             await pipeline_handoff(operation="read_state", pipeline="commit")
@@ -67,7 +67,7 @@ class TestConfigKeysSeparation:
             operation="write_result",
             pipeline="commit",
             phase="checks",
-            data='{"status": "passed", "force_fresh": true, "test_timeout": 300}',
+            data='{"preflight_passed": true, "status": "passed", "force_fresh": true, "test_timeout": 300}',
         )
         state = json.loads(
             await pipeline_handoff(operation="read_state", pipeline="commit")
@@ -89,7 +89,7 @@ class TestConfigKeysSeparation:
             operation="write_result",
             pipeline="commit",
             phase="checks",
-            data='{"status": "passed", "coverage": 0.95}',
+            data='{"preflight_passed": true, "status": "passed", "coverage": 0.95}',
         )
         # Step 12 writes fresh-check config into the same phase
         _ = await pipeline_handoff(
@@ -119,7 +119,7 @@ class TestConfigKeysSeparation:
             operation="write_result",
             pipeline="commit",
             phase="preflight",
-            data='{"snapshot_ref": "abc123", "branch": "main"}',
+            data='{"status":"complete", "snapshot_ref": "abc123", "branch": "main"}',
         )
         state = json.loads(
             await pipeline_handoff(operation="read_state", pipeline="commit")

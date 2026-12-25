@@ -13,7 +13,6 @@ import hashlib
 from typing import Protocol
 
 from cortex.experience.embedding_math import l2_normalize
-from cortex.retrieval.bm25 import tokenize
 
 # AI: default dimensionality for the local hashing encoder. 128 balances
 # collision rate against vector storage/scan cost at dev-tool scale (brute
@@ -60,6 +59,10 @@ class HashingEncoder:
         self.version = HASHING_ENCODER_VERSION
 
     def encode(self, text: str) -> list[float]:
+        # AI: retrieval registers tools that import the experience recorder.
+        # Defer this edge so a standalone recovery reader can import first.
+        from cortex.retrieval.bm25 import tokenize
+
         vector = [0.0] * self.dim
         for token in tokenize(text):
             index, sign = _hash_token(token, self.dim)

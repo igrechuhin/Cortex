@@ -8,7 +8,7 @@ pipeline phases through that folder.
 
     pipeline_handoff(operation="init",  pipeline="commit")
     pipeline_handoff(operation="write", pipeline="commit", phase="checks",
-                     data='{"status": "passed", "coverage": 0.94}')
+                     data='{"status": "passed", "preflight_passed": true, "coverage": 0.94}')
     pipeline_handoff(operation="read",  pipeline="commit", phase="checks")
     pipeline_handoff(operation="read",  pipeline="commit")  # full state
     pipeline_handoff(operation="clear", pipeline="commit")
@@ -41,6 +41,7 @@ from cortex.core.usage_context import get_or_resolve_project_root
 from cortex.server import mcp
 from cortex.tools.logging.instrumentation import emit_pipeline_handoff_log
 
+from .phase_contracts import phase_guidance
 from .pipeline_handoff_analytics import (
     op_fitness_by_task_type,
     op_preference_pairs,
@@ -61,6 +62,7 @@ from .pipeline_handoff_io import (
     op_write_commit_checks_config,
     op_write_result,
     op_write_task,
+    parse_result_data,
 )
 from .pipeline_handoff_publication import op_verify_result
 from .pipeline_handoff_resume import op_resume
@@ -69,6 +71,7 @@ from .pipeline_handoff_rule_provenance import (
 )
 from .pipeline_handoff_session import get_session_id
 from .pipeline_handoff_validation import validate_phase, validate_pipeline
+from .workflow_preview import route_passive
 
 # ---------------------------------------------------------------------------
 # Dispatch
@@ -78,8 +81,12 @@ from .pipeline_handoff_validation import validate_phase, validate_pipeline
 class PipelineHandoffOperation(StrEnum):
     """Supported pipeline_handoff operations (canonical + legacy aliases)."""
 
+    PREVIEW = "preview"
+    TIMELINE = "timeline"
+    DIAGNOSE = "diagnose"
     INIT = "init"
     CONFIGURE_QUALITY_GATE = "configure_quality_gate"
+    CONTRACT = "contract"
     WRITE = "write"
     READ = "read"
     VERIFY_RESULT = "verify_result"
@@ -91,6 +98,8 @@ class PipelineHandoffOperation(StrEnum):
     SNAPSHOT = "snapshot"
     ROLLBACK = "rollback"
     RESUME = "resume"
+    INSPECT = "inspect"
+    RERUN = "rerun"
     PREFERENCE_PAIRS = "preference_pairs"
     REPEATED_FAILURES = "repeated_failures"
     FITNESS_BY_TASK_TYPE = "fitness_by_task_type"
@@ -107,6 +116,7 @@ class PipelineHandoffOperation(StrEnum):
 
 _OPS_NEED_PHASE = frozenset(
     {
+        PipelineHandoffOperation.CONTRACT.value,
         PipelineHandoffOperation.WRITE_TASK.value,
         PipelineHandoffOperation.READ_TASK.value,
         PipelineHandoffOperation.WRITE_RESULT.value,
@@ -139,7 +149,7 @@ def _resolve_zero_arg_defaults(
     ``operation``, ``pipeline``, and ``phase`` from the session config file
     written by the orchestrator prompt before it called this tool.
 
-    Commit phase writes also recover their payload from that same snapshot.
+    Phase writes also recover their payload from that same snapshot.
     """
     if operation != PipelineHandoffOperation.READ_STATE.value or pipeline != "default":
         # At least one arg was explicitly set — not a zero-arg call.
@@ -153,15 +163,11 @@ def _resolve_zero_arg_defaults(
     resolved_phase = phase or (
         str(cfg.get("phase")) if isinstance(cfg.get("phase"), str) else phase
     )
-    if (
-        data_str is None
-        and resolved_pipeline == "commit"
-        and resolved_op == PipelineHandoffOperation.WRITE.value
-    ):
+    if data_str is None and resolved_op in {"write", "write_result", "write_task"}:
         payload = {
             key: value
             for key, value in cfg.to_mapping().items()
-            if key not in SessionConfig.model_fields
+            if key not in SessionConfig.model_fields or key == "selected_step"
         }
         data_str = json.dumps(payload) if payload else None
     return resolved_op, resolved_pipeline, resolved_phase, data_str
@@ -187,9 +193,9 @@ def _unknown_op_error(operation: str) -> str:
             "status": OperationStatus.ERROR.value,
             "error": (
                 f"Unknown operation '{operation}'. "
-                "Use: init, configure_quality_gate, write, read, verify_result, replay_result, read_log, "
+                "Use: preview, init, configure_quality_gate, write, read, verify_result, replay_result, read_log, "
                 "status, mark_running, clear, "
-                "snapshot, rollback, resume, preference_pairs, repeated_failures, "
+                "snapshot, rollback, resume, inspect, rerun, preference_pairs, repeated_failures, "
                 "fitness_by_task_type, write_failure_evals, record_rule_provenance, "
                 "refresh_rule_matches, rule_evidence, pruning_candidates "
                 "(aliases: write_task, read_task, write_result, read_state)"
@@ -310,8 +316,6 @@ def _dispatch_simple_operation(
         # AI: a phase-scoped clear (e.g. gate_feedback) must only drop that
         # one phase, never the whole live pipeline — see op_clear docstring.
         return op_clear(project_root, pipeline, phase)
-    if operation == PipelineHandoffOperation.RESUME.value:
-        return op_resume(project_root, pipeline)
     return None
 
 
@@ -355,7 +359,20 @@ def _dispatch_rule_provenance_operation(
     return dispatch_rule_provenance(project_root, operation, session_id, data_str)
 
 
-def _dispatch_phase_bound_operation(
+def _legacy_task(pipeline: str, phase: str, data: str | None) -> bool:
+    # AI: legacy Do sends the assignment and gate feedback through the write alias.
+    fields = parse_result_data(data)
+    if "status" in fields:
+        return False
+    if pipeline == "fix":
+        return phase in {"coverage", "quality", "tests", "docs"} and "scope" in fields
+    return pipeline == "implement" and (
+        phase in {"gate_feedback", "gate_iterations"}
+        or (phase == "code" and "selected_step" in fields)
+    )
+
+
+def _dispatch_task_or_contract(
     project_root: Path, operation: str, pipeline: str, phase: str, data_str: str | None
 ) -> str | None:
     if (
@@ -370,8 +387,27 @@ def _dispatch_phase_bound_operation(
         config = op_write_commit_checks_config(project_root, data_str)
         if config is not None:
             return config
-    if operation == PipelineHandoffOperation.WRITE_TASK.value:
+    if operation == PipelineHandoffOperation.CONTRACT.value:
+        try:
+            return json.dumps(phase_guidance(pipeline, phase))
+        except ValueError as exc:
+            return json.dumps({"status": "error", "error": str(exc)})
+    if operation == PipelineHandoffOperation.WRITE_TASK.value or (
+        operation == PipelineHandoffOperation.WRITE.value
+        and _legacy_task(pipeline, phase, data_str)
+    ):
         return op_write_task(project_root, pipeline, phase, data_str)
+    return None
+
+
+def _dispatch_phase_bound_operation(
+    project_root: Path, operation: str, pipeline: str, phase: str, data_str: str | None
+) -> str | None:
+    task = _dispatch_task_or_contract(
+        project_root, operation, pipeline, phase, data_str
+    )
+    if task is not None:
+        return task
     if operation in (
         PipelineHandoffOperation.WRITE_RESULT.value,
         PipelineHandoffOperation.WRITE.value,
@@ -384,7 +420,7 @@ def _dispatch_phase_bound_operation(
     if operation == PipelineHandoffOperation.READ_TASK.value:
         return op_read_task(project_root, pipeline, phase)
     if operation == PipelineHandoffOperation.MARK_RUNNING.value:
-        return op_mark_running(project_root, pipeline, phase)
+        return op_mark_running(project_root, pipeline, phase, data_str)
     return None
 
 
@@ -396,6 +432,22 @@ def _dispatch_query_operation(
     phase: str | None = None,
 ) -> str | None:
     """Try each non-phase-bound dispatcher in turn; None if none match."""
+    if operation == PipelineHandoffOperation.RERUN.value:
+        from .workflow_rerun import rerun
+
+        return rerun(project_root, pipeline, data_str)
+    if operation == PipelineHandoffOperation.INSPECT.value:
+        from cortex.experience.workflow_recovery import inspect_run
+
+        return inspect_run(
+            project_root, pipeline, str(parse_result_data(data_str).get("run_id", ""))
+        )
+    if operation == PipelineHandoffOperation.RESUME.value:
+        if data_str:
+            from .pipeline_handoff_resume import resume_exact
+
+            return resume_exact(project_root, pipeline, parse_result_data(data_str))
+        return op_resume(project_root, pipeline)
     if operation == PipelineHandoffOperation.CONFIGURE_QUALITY_GATE.value:
         return configure_quality_gate(project_root, data_str)
     for query_result in (
@@ -454,6 +506,8 @@ def _resolve_dispatch_routing(
     data_str: str | None,
 ) -> tuple[str, str, str | None, str | None] | str:
     routing, data_str = extract_routing_keys(data_str)
+    if operation in {"inspect", "rerun", "resume"} and routing:
+        return json.dumps({"status": "error", "error": "Unexpected recovery routing"})
     if operation in _PUBLICATION_OPERATIONS:
         # AI: an original write envelope is evidence, not permission to write.
         if (
@@ -513,6 +567,7 @@ async def _dispatch(
     annotations=safe_write_annotations("Pipeline Handoff (Inter-Agent State)"),
     output_schema=None,
 )
+@route_passive
 @ensure_usage_context
 @mcp_tool_wrapper(timeout=MCP_TOOL_TIMEOUT_FAST)
 async def pipeline_handoff(
@@ -531,6 +586,7 @@ async def pipeline_handoff(
     persists in .cortex/.session/{id}/{pipeline}/.
 
     WORKFLOW (simplified):
+    Use operation="contract" with pipeline and phase for required fields and outcomes.
     1. pipeline_handoff(operation="init", pipeline="commit")
     2. pipeline_handoff(operation="write", pipeline="commit", phase="preflight",
          data='{"status":"complete","snapshot_ref":"abc123"}')
@@ -547,7 +603,7 @@ async def pipeline_handoff(
       Omit data to inspect it. Use {"test_timeout":null} to restore the global default.
     - pipeline_handoff(operation="init", pipeline="commit")
     - pipeline_handoff(operation="write", pipeline="commit", phase="checks",
-        data='{"status":"passed","coverage":0.94}')
+        data='{"status":"passed","preflight_passed":true,"coverage":0.94}')
     - pipeline_handoff(operation="read", pipeline="commit", phase="checks")
     - pipeline_handoff(operation="read", pipeline="commit")
     - pipeline_handoff(operation="clear", pipeline="commit")
@@ -557,15 +613,28 @@ async def pipeline_handoff(
     RETURNS: JSON with {status, ...} for write ops; JSON file content for reads.
 
     Args:
-        operation: init | configure_quality_gate | write | read | verify_result | replay_result
+        operation: diagnose | preview | timeline | init | configure_quality_gate | contract | write | read | verify_result | replay_result
             | read_log | status | mark_running
-            | clear | snapshot | rollback | resume | preference_pairs
+            | clear | snapshot | rollback | inspect | resume | rerun | preference_pairs
             | repeated_failures | fitness_by_task_type | write_failure_evals
             | record_rule_provenance | refresh_rule_matches | rule_evidence
             | pruning_candidates
             (legacy: write_task, read_task,
             write_result, read_state)
-            resume: returns a ResumePlan for an interrupted run of the
+            diagnose: use operation alone for passive environment readiness.
+            Returns bounded findings and text without running checks or workflows.
+            preview: pipeline="implement" (optional data.skips slug-to-reason map)
+            or "commit" (data.scope staged, all or paths with data.paths).
+            Read-only decisions and text before initialization. Grants no authority.
+            timeline: passive attempts for this pipeline or data.run_id, with text.
+            Use data.view="stream" and return data.cursor to follow live events.
+            Use data.view="tools" and data.attempt_id for redacted call details.
+            inspect: data={run_id} reads an execution without claiming it.
+            rerun: data={run_id,scope,approval_id} needs trusted host authorization.
+            init: data.workflow may declare sources, retry_limit and timeout_seconds.
+            mark_running: optional worker_pid and initially absent local create_path.
+            resume: optional data={run_id} pins the exact original execution.
+            Returns a ResumePlan for an interrupted run of the
             pipeline — completed phases to skip, frontier phase, and
             whether continuation is allowed (failed frontier => fix path).
             verify_result: read-only exact/missing/uncertain/conflicting publication

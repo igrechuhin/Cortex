@@ -1,6 +1,145 @@
 # End-to-End Workflows
 
-This guide documents common workflows as sequences of Cortex MCP tool calls, with example inputs/outputs, decision points, and error recovery.
+## Run the workflow demos
+
+From the Cortex repository root, use a development environment with the
+project dependencies, Node.js and the project Synapse submodule installed.
+Run this command to see the decisions in the table.
+
+```sh
+.venv/bin/python -B -m tests.workflows.walkthrough
+```
+
+The demo creates temporary projects and runs the shipped workflow scripts
+with scripted replies. It simulates agent work, roadmap registration, Git,
+host approval and Swift tool output. It never calls a live model, contacts a
+remote service, stages files, commits or pushes. The slash commands below
+describe the corresponding **live** actions. Run the demo command above to
+try them safely. A real Commit requires your explicit authorization.
+
+| Task | Command or fixture input | Expected demo output |
+| --- | --- | --- |
+| [Create a plan](#create-a-plan) | `/cortex:plan Example` | `status=success` |
+| [Preview the plan](#preview-the-plan) | `/cortex:do --preview` | `selected_plan=example` |
+| [Implement the plan](#implement-the-plan) | `/cortex:do` | `plan=archived calls=8` |
+| [Preview the commit](#preview-the-commit) | `/cortex:commit --preview` | `scope=staged tests=yes` |
+| [Commit locally](#commit-locally) | `/cortex:commit` | `commit=sha@tree-a calls=3` |
+| [Check readiness](#check-readiness) | `pipeline_handoff(operation="diagnose")` | `adapter=python` |
+| [View the timeline](#view-the-timeline) | `pipeline_handoff(operation="timeline", pipeline="implement", data=target)` | `select=completed code=interrupted` |
+| [Inspect the interruption](#inspect-the-interruption) | `pipeline_handoff(operation="inspect", pipeline="implement", data=target)` | `state=interrupted` |
+| [Resume the run](#resume-the-run) | `pipeline_handoff(operation="resume", pipeline="implement", data=target)` | `same_run=yes retries=2` |
+| [Start a fresh run](#start-a-fresh-run) | `pipeline_handoff(operation="rerun", pipeline="implement", data=grant)` | `new_run=yes phases=0` |
+| [Select tests](#select-tests) | `Sources/Core/Core.swift` | `scope=affected targets=CoreTests` |
+| [Reuse test evidence](#reuse-test-evidence) | `Phase A and final with unchanged inputs` | `source=fedcba654321 final_tests=0` |
+| [Fall back to all tests](#fall-back-to-all-tests) | `Package.swift` | `scope=full reason=project-configuration-or-root-input` |
+
+The demo prints stable fields from actual responses and fixture traces.
+Each row links to a check you can repeat. The regular Cortex quality gate
+runs the [walkthrough tests](../../tests/workflows/test_walkthrough.py),
+including two independent runs and deliberately broken examples.
+
+### Create a plan
+
+The scripted planner names the task **Example** and asks for one change
+to `example.py`. The fixture calls `plan(operation="create")` with the
+[prepared Markdown](../../tests/workflows/walkthrough.py) and slug `example`.
+Check that the returned file exists before the fixture simulates the
+roadmap entry. In a live project, Plan uses `plan(operation="register")`
+to make the task eligible for selection.
+
+### Preview the plan
+
+Send `pipeline_handoff(operation="preview", pipeline="implement")`.
+Look for the slug in `selected_plan`. A preview grants no authority.
+Do checks the current queue again when it starts.
+
+### Implement the plan
+
+Follow the simulated selection, implementation, review, finalization,
+verification, fixes, cleanup and post-prompt hook. Look for eight agent
+calls, a clean review and the archived plan in the synthetic artifacts.
+A passing implementation alone leaves review and finalization outstanding.
+
+### Preview the commit
+
+Send `pipeline_handoff(operation="preview", pipeline="commit")`.
+The fixture supplies a staged Python source change. Verify that the scope
+is staged and `checks` includes `tests`. The preview cannot establish
+whether a future test receipt will qualify for reuse.
+
+### Commit locally
+
+The scripted preparation returns tree `tree-a` and a checkpoint. Checks
+return a simulated local commit `sha` for the same tree. Confirm the three
+calls in order, Preparation → Checks → Cleanup. The synthetic identifier
+`sha@tree-a` is only a fixture observation. Publishing is a separate decision.
+
+### Check readiness
+
+Find the `quality adapter` entry in `findings`. The fixture supplies a
+`pyproject.toml` so the reported adapter should be Python. Check other
+requirements separately. Discovering an adapter does not prove that its
+executables are available.
+
+### View the timeline
+
+For the recovery examples, use the execution identifier returned by
+`pipeline_handoff(operation="init", pipeline="implement", data={"workflow":{"retry_limit":2}})`.
+Set `target` to `{"run_id":"<returned run_id>"}`, replacing the placeholder.
+The fixture records successful selection, starts the code phase with a
+declared output and simulates a stopped worker before that output exists.
+Check the two attempts in order. A missing history index means the requested
+timeline is unavailable.
+
+### Inspect the interruption
+
+Read `recovery_state` using the original `target`. Check for `interrupted`.
+Inspection leaves ownership and recorded work alone. The following examples
+use equivalent interruptions to compare two independent choices.
+
+### Resume the run
+
+Use the original `target` when the inputs still match and the previous
+effect is reconciled. Verify `resumable`, the same `run_id`, completed
+selection and two remaining retries. This returns a continuation decision.
+Starting the next attempt is a separate action. If refused, read `reason`
+and reconcile the reported problem before proceeding.
+
+### Start a fresh run
+
+Use `grant = {"run_id":"<returned run_id>","scope":"new","approval_id":"grant"}`.
+The fixture first checks that the request fails without a grant, then
+simulates a matching host policy. A live run needs an independently
+authorized scope. Verify the new ID differs and the phase map is empty.
+The old run retains its own evidence.
+
+### Select tests
+
+The simulated Swift package has two test targets. Only `CoreTests` depends
+on `Core`. With the single source change shown above, check the proposed
+target before execution. Actual selection also depends on discovery and
+coverage evidence.
+
+### Reuse test evidence
+
+The Swift fixture simulates a successful complete Phase A suite with 92%
+coverage, an unchanged fingerprint and the same owner. Check the source job
+in `reused_test_evidence` and confirm zero tests ran in the final phase.
+Other checks still run. Any change to the inputs requires fresh evidence.
+
+### Fall back to all tests
+
+Change the manifest instead of a single source. The impact decision must
+say `full` and identify a configuration or root input. The earlier narrow
+scope cannot apply to an edit that could change the dependency graph.
+
+## Live workflow references
+
+Start with `session()` and the `cortex://context` and `cortex://rules`
+resources. Check the [MCP tool reference](../api/tools.md) for argument
+formats and recovery limits. Review [link maintenance during plan moves](../api/tools.md#link-maintenance-during-plan-moves)
+and [archive link repair](../api/tools.md#planoperationrepair_archive_links)
+if a plan changes location. Use `run_docs_gate()` to verify roadmap sync.
 
 ## FastMCP v3 tool-compat flags
 
@@ -11,96 +150,7 @@ Tool-only clients can opt into resource/prompt wrappers in `.cortex/config/optim
 
 Keep both off for standard MCP clients to avoid unnecessary tool-list expansion.
 
-## 1. New Project Setup Workflow
-
-**Goal:** Initialize a project with Cortex, configure it, create the memory bank, and validate.
-
-**Tool sequence:**
-
-1. **session_start** (optional) – Get orientation and confirm MCP is healthy.
-
-   ```json
-   {"task_description": null}
-   ```
-
-   **Example output:** `mcp_healthy: true`, `current_focus`, `next_work_item`, `git_status`.
-
-2. **initialize_memory_bank** – Create `.cortex/memory-bank/` and core files.
-
-   **Parameters:** None (project root resolved internally).
-
-   **Example output:** `status: "success"`, `files_created`, `total_files: 7`.
-
-3. **configure** – Set validation, optimization, or other options if needed.
-
-   **Parameters:** `updates` (object with config keys to merge).
-
-4. **validate** – Check structure and content.
-
-   **Parameters:** `check_type`: `"structure"` or `"schema"` or `"timestamps"` etc.
-
-   **Example output:** `valid: true` or list of violations.
-
-**Decision points:**
-
-- If `session_start` returns `mcp_healthy: false`, stop and reconnect MCP.
-- If `initialize_memory_bank` returns `already_initialized`, skip to configure/validate.
-- If `validate` reports violations, fix via `manage_file` or config, then re-run validate.
-
-**Error recovery:**
-
-- Initialization failure: check path permissions and disk space; retry from project root.
-- Validation failures: address reported files/sections, then re-validate.
-
----
-
-## 2. Session Lifecycle Workflow
-
-**Goal:** Start a session, load context, do work, optionally compact, and hand off.
-
-**Tool sequence:**
-
-1. **session_start** – Get brief and next work item.
-
-   ```json
-   {"task_description": "Implement feature X"}
-   ```
-
-   **Example output:** `next_work_item`, `next_work_plan_path`, `health`, `session_suggestions`.
-
-2. **load_context** – Load memory bank content for the task.
-
-   ```json
-   {
-     "task_description": "Implement feature X",
-     "token_budget": 10000,
-     "depth": "metadata_only"
-   }
-   ```
-
-   **Example output:** `file_names`, `total_tokens`, optional section content. Then use **manage_file** with `sections=[...]` to drill into specific sections.
-
-3. **Work** – Use **manage_file**, **rules**, **`run_quality_gate()`** (and related zero-arg quality tools), and other tools as needed.
-
-4. **compact_session** (end of session) – Summarize progress and create handoff.
-
-   **Parameters:** `summary` (optional). Writes handoff to `.cortex/.cache/session/last_handoff.json`.
-
-5. Next session: **session_start** loads the handoff automatically for continuity.
-
-**Decision points:**
-
-- If `depth="metadata_only"`, follow with **manage_file**(`operation="read"`, `sections=[...]`) for full content where needed.
-- If token budget is tight, use smaller `token_budget` or `strategy="progressive"`.
-
-**Error recovery:**
-
-- Connection closed during long **load_context**: retry once; reduce budget or scope if needed.
-- Handoff missing: run **compact_session** again or proceed without handoff.
-
----
-
-## 3. Code Quality Workflow
+## Code Quality Workflow
 
 **Goal** — Resolve the requested quality, test, coverage, or documentation issue.
 
@@ -141,73 +191,3 @@ quality and tests report the coverage blocker without expanding their repair sco
 Report measured `final_coverage`, `coverage_delta`, and `tests_added` where
 applicable, or a concrete `blocker_reason`. Record the effective threshold from
 the verified worker. A missing measurement does not establish coverage success.
-
----
-
-## 4. Refactoring Workflow
-
-**Goal:** Analyze patterns, get refactoring suggestions, execute safely, and validate.
-
-**Tool sequence:**
-
-1. **load_context** – Load relevant memory bank and code context.
-
-2. **analyze_memory_bank** or **suggest_refactoring** – Get consolidation/splitting/reorganization suggestions.
-
-   **Example:** **suggest_refactoring** with `refactoring_type`: `"consolidation"` or `"splitting"`.
-
-   **Example output:** List of suggestions with file/function targets and confidence.
-
-3. **apply_refactoring** – Execute one or more suggestions (with rollback support).
-
-   **Parameters:** `suggestions` (from previous step), optional `dry_run`.
-
-4. **`run_quality_gate()`** – Ensure no regressions (Phase A bundle includes type, quality, tests).
-
-5. **validate** – Optional structure or roadmap sync check.
-
-**Decision points:**
-
-- If **suggest_refactoring** returns no suggestions, adjust scope or thresholds.
-- If **apply_refactoring** reports partial failure, use rollback or fix manually and re-validate.
-
-**Error recovery:**
-
-- Rollback on failure: use **rollback_refactoring** or restore from version history if available.
-- Type/quality regressions: fix and re-run checks before committing.
-
----
-
-## 5. Plan Management Workflow
-
-**Goal:** Create a plan, update progress, and archive completed plans.
-
-**Tool sequence:**
-
-1. **create_plan** (or use plan prompt) – Create a new plan file under `.cortex/plans/`.
-
-   **Parameters:** Title, steps, optional priority. Plan file path returned.
-
-2. **register_plan_in_roadmap** – Add the plan to the roadmap so implement/commit can pick it up.
-
-   **Parameters:** `plan_path` or equivalent.
-
-3. **Work** – Implement steps; use **manage_file** to update the plan file (mark steps done).
-
-4. **complete_plan** – When the plan is done: remove from roadmap, append to progress and activeContext, and archive the plan file.
-
-   **Parameters:** `plan_title`, `summary`, `completion_date`, `progress_entry`, `plan_file_name`.
-
-   **Example output:** Roadmap entry removed, progress/activeContext updated, plan moved to archive.
-
-5. **validate_links** – Ensure memory bank and roadmap links still point to the correct (archived) plan paths.
-
-**Decision points:**
-
-- If the plan is not yet complete, update the plan file with status and leave in `.cortex/plans/`.
-- If **plan(operation="complete")** is unavailable, use **update_memory_bank(operation="roadmap_remove")**, **update_memory_bank(operation="progress_append")**, **update_memory_bank(operation="active_context_append")**, then run the plan-archiver steps manually.
-
-**Error recovery:**
-
-- Broken links after archive: run **validate_links** and fix links via **manage_file** to roadmap/activeContext.
-- Duplicate plan in root: ensure plan-archiver moved the file; delete duplicate if present.

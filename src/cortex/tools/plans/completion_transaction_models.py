@@ -41,6 +41,7 @@ class CompletionFileKey(str, Enum):
     ARCHIVE_HISTORY = "archive_history"
     ACTIVE_CONTEXT = "active_context"
     PROGRESS = "progress"
+    REFERENCE = "reference"
 
 
 class CompletionRequest(BaseModel):
@@ -106,7 +107,21 @@ class ReversibleArchiveRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
-PlanArchiveRequest = CompletionRequest | CancellationRequest | ReversibleArchiveRequest
+class CompletedArchiveRequest(BaseModel):
+    """Archive an already completed plan without appending completion entries."""
+
+    model_config = ConfigDict(extra=EXTRA_FORBID)
+
+    plan_file_name: str
+    has_roadmap: bool
+
+
+PlanArchiveRequest = (
+    CompletionRequest
+    | CancellationRequest
+    | ReversibleArchiveRequest
+    | CompletedArchiveRequest
+)
 
 
 def uses_exact_transaction_bytes(request: PlanArchiveRequest) -> bool:
@@ -127,6 +142,16 @@ class CompletionFileRecord(BaseModel):
     before_payload: str
     after_payload: str
 
+    def written_phase(self) -> CompletionPhase:
+        """Identify individual checkpoints for the lifecycle documents."""
+        return {
+            CompletionFileKey.PLAN: CompletionPhase.PLAN_WRITTEN,
+            CompletionFileKey.ROADMAP: CompletionPhase.ROADMAP_WRITTEN,
+            CompletionFileKey.ARCHIVE_HISTORY: CompletionPhase.ARCHIVE_HISTORY_WRITTEN,
+            CompletionFileKey.ACTIVE_CONTEXT: CompletionPhase.ACTIVE_WRITTEN,
+            CompletionFileKey.PROGRESS: CompletionPhase.PROGRESS_WRITTEN,
+        }[self.key]
+
 
 class PreparedCompletionFile(BaseModel):
     """Fully read before/after content held in memory before persistence."""
@@ -140,6 +165,15 @@ class PreparedCompletionFile(BaseModel):
     before_exists: bool = True
 
 
+class PreparedPlanArchive(BaseModel):
+    """Plan and optional roadmap edits shared by preview and apply."""
+
+    source: Path
+    destination: Path
+    files: list[PreparedCompletionFile]
+    roadmap_line_removed: int | None
+
+
 class CompletionOperationRecord(BaseModel):
     """Bounded persisted record for retry and restart recovery."""
 
@@ -150,7 +184,7 @@ class CompletionOperationRecord(BaseModel):
     request_fingerprint: str
     request: PlanArchiveRequest
     phase: CompletionPhase
-    files: list[CompletionFileRecord] = Field(max_length=4)
+    files: list[CompletionFileRecord] = Field(max_length=4096)
     archive_source: str | None = None
     archive_destination: str | None = None
     roadmap_line_removed: int | None = Field(default=None, ge=1)
@@ -163,7 +197,9 @@ class CompletionOperationRecord(BaseModel):
     @model_validator(mode="after")
     def validate_archive_shape(self) -> "CompletionOperationRecord":
         """Reject malformed/tampered archive records before filesystem use."""
-        keys = [item.key for item in self.files]
+        keys = [
+            item.key for item in self.files if item.key != CompletionFileKey.REFERENCE
+        ]
         if len(keys) != len(set(keys)):
             raise ValueError("Completion operation contains duplicate file keys")
         has_source = self.archive_source is not None

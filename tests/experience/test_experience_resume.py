@@ -78,7 +78,7 @@ def test_build_resume_plan_no_matching_run(tmp_path: Path) -> None:
     assert "no incomplete run" in plan.reason
 
 
-def test_build_resume_plan_resumes_after_committed_phase(tmp_path: Path) -> None:
+def test_legacy_phases_are_visible_without_skip_rights(tmp_path: Path) -> None:
     # Arrange: crash after checks completed, docs never started.
     _record(tmp_path, "sess", "commit", "preflight", "completed")
     _record(tmp_path, "sess", "commit", "checks", "completed")
@@ -87,9 +87,11 @@ def test_build_resume_plan_resumes_after_committed_phase(tmp_path: Path) -> None
     plan = build_resume_plan(tmp_path, "sess", "commit")
 
     # Assert
-    assert plan.resumable is True
+    assert plan.resumable is False
+    assert plan.completed_phases == []
+    assert "Legacy" in plan.reason
     assert plan.session_id == "sess"
-    assert plan.completed_phases == ["preflight", "checks"]
+    assert plan.observed_completed_phases == ["preflight", "checks"]
     assert plan.frontier_phase == "checks"
     assert plan.frontier_status is ExperienceNodeStatus.COMPLETED
     assert plan.handoff_dir is not None
@@ -130,9 +132,10 @@ def test_build_resume_plan_picks_other_session_run(tmp_path: Path) -> None:
     plan = build_resume_plan(tmp_path, "new-session", "commit")
 
     # Assert
-    assert plan.resumable is True
+    assert plan.resumable is False
+    assert plan.completed_phases == []
     assert plan.session_id == "old-session"
-    assert plan.completed_phases == ["preflight"]
+    assert plan.observed_completed_phases == ["preflight"]
 
 
 def test_build_resume_plan_reports_handoff_mismatch(tmp_path: Path) -> None:
@@ -152,11 +155,11 @@ def test_build_resume_plan_reports_handoff_mismatch(tmp_path: Path) -> None:
     plan = build_resume_plan(tmp_path, "sess", "commit")
 
     # Assert: the store wins; the mismatch is surfaced.
-    assert plan.completed_phases == ["preflight"]
+    assert plan.observed_completed_phases == ["preflight"]
     assert plan.handoff_mismatch == ["docs"]
 
 
-def test_build_resume_plan_ignores_corrupted_handoff_state(tmp_path: Path) -> None:
+def test_resume_refuses_corrupted_handoff_state(tmp_path: Path) -> None:
     # Arrange
     _record(tmp_path, "sess", "commit", "preflight", "completed")
     handoff_dir = tmp_path / ".cortex" / ".session" / "sess" / "commit"
@@ -167,5 +170,6 @@ def test_build_resume_plan_ignores_corrupted_handoff_state(tmp_path: Path) -> No
     plan = build_resume_plan(tmp_path, "sess", "commit")
 
     # Assert
-    assert plan.resumable is True
+    assert plan.resumable is False
+    assert plan.completed_phases == []
     assert plan.handoff_mismatch == ["preflight"]

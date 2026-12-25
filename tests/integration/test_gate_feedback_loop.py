@@ -52,7 +52,7 @@ def isolated_project_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pa
 
 
 @pytest.mark.asyncio
-async def test_gate_failure_writes_gate_feedback_result_file(
+async def test_gate_failure_writes_gate_feedback_task_file(
     isolated_project_root: Path,
 ) -> None:
     _ = await pipeline_handoff(operation="init", pipeline="implement", ctx=None)
@@ -65,7 +65,7 @@ async def test_gate_failure_writes_gate_feedback_result_file(
         / ".session"
         / "gatefbinteg01"
         / "implement"
-        / "gate_feedback-result.json"
+        / "gate_feedback-task.json"
     )
     assert result_path.is_file()
     raw: object = json.loads(result_path.read_text(encoding="utf-8"))
@@ -96,7 +96,7 @@ async def test_gate_success_clears_only_gate_feedback_phase(
         operation="write_result",
         pipeline="implement",
         phase="select",
-        data='{"status": "complete"}',
+        data='{"selected_step": "test task", "status": "complete"}',
         ctx=None,
     )
     feedback = GateFeedback(
@@ -109,11 +109,11 @@ async def test_gate_success_clears_only_gate_feedback_phase(
     pdir = (
         isolated_project_root / ".cortex" / ".session" / "gatefbinteg01" / "implement"
     )
-    assert (pdir / "gate_feedback-result.json").is_file()
+    assert (pdir / "gate_feedback-task.json").is_file()
 
     await persist_gate_feedback(None, ctx=None)
     assert pdir.exists()
-    assert not (pdir / "gate_feedback-result.json").exists()
+    assert not (pdir / "gate_feedback-task.json").exists()
 
     state = json.loads(
         await pipeline_handoff(operation="read_state", pipeline="implement", ctx=None)

@@ -83,14 +83,22 @@ async def test_phases_survive_session_env_loss_between_writes(
         )
         assert init_r["status"] == "ok"
 
-        select_r = await _write_phase("implement", "select", '{"status": "complete"}')
+        select_r = await _write_phase(
+            "implement",
+            "select",
+            '{"selected_step": "test task", "status": "complete"}',
+        )
         assert "select" in _phases(select_r)
 
         # AI: simulate the long-subagent-call gap: the orchestrator's own
         # MCP server process is recycled and loses its in-memory session cache.
         _simulate_process_restart(monkeypatch)
 
-        code_r = await _write_phase("implement", "code", '{"status": "complete"}')
+        code_r = await _write_phase(
+            "implement",
+            "code",
+            '{"step_fully_complete": true, "files_changed": ["main.py"], "status": "complete"}',
+        )
         phases = _phases(code_r)
         assert "select" in phases, f"select lost: {phases}"
         assert "code" in phases
@@ -113,7 +121,11 @@ async def test_session_id_recovered_after_env_loss(
 
         _simulate_process_restart(monkeypatch)
 
-        status_r = await _write_phase("implement", "select", '{"status": "complete"}')
+        status_r = await _write_phase(
+            "implement",
+            "select",
+            '{"selected_step": "test task", "status": "complete"}',
+        )
         recovered_id = _pipeline_state(status_r)["session_id"]
         assert recovered_id == original_session_id
     finally:

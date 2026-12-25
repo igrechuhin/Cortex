@@ -138,7 +138,7 @@ def _acceptance_refusals(graph: ArtifactGraph) -> dict[str, str]:
     }
 
 
-def _ordered_do_candidates(
+def ordered_do_candidates(
     root: Path, plans: Path, graph: ArtifactGraph, skipped: dict[str, str]
 ) -> list[str]:
     """Apply graph eligibility before roadmap order and sticky partial work."""
@@ -169,7 +169,7 @@ def _ordered_do_candidates(
     return sorted(ordered, key=lambda slug: not graph.nodes[slug].has_partial_progress)
 
 
-def _parse_do_skips(content: str | None) -> dict[str, str]:
+def parse_do_skips(content: str | None) -> dict[str, str]:
     skipped = _DO_SKIPS.validate_json(content, strict=True) if content else {}
     if any(not reason.strip() for reason in skipped.values()):
         raise ValueError("Every run-local skip requires a reason")
@@ -181,7 +181,7 @@ async def plan_graph_json(
 ) -> str:
     """Compute ``ArtifactGraph`` and return structured JSON for agents and UIs."""
     try:
-        skipped = _parse_do_skips(skip_content)
+        skipped = parse_do_skips(skip_content)
     except ValueError as exc:
         return PlanGraphResult(status="error", error=str(exc)).model_dump_json()
     root = Path(await get_or_resolve_project_root(ctx))
@@ -197,7 +197,7 @@ async def plan_graph_json(
         blocked=_blocked_by_map(graph),
         operator_holds=_operator_holds(graph),
         acceptance_refusals=_acceptance_refusals(graph),
-        do_candidates=_ordered_do_candidates(root, plans_dir, graph, skipped),
+        do_candidates=ordered_do_candidates(root, plans_dir, graph, skipped),
         in_progress=_slugs_with_status(graph, PlanStatus.IN_PROGRESS, active_only=True),
         done=_slugs_with_status(graph, PlanStatus.DONE, active_only=False),
         cancelled=_slugs_with_status(graph, PlanStatus.CANCELLED, active_only=False),

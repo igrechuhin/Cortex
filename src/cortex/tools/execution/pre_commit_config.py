@@ -10,9 +10,13 @@ from typing import cast
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 
 
-def _merge_task_data(data: object, defaults: dict[str, object]) -> dict[str, object]:
+def _merge_task_data(
+    data: object, defaults: dict[str, object], passive: bool
+) -> dict[str, object]:
     """Merge parsed JSON task data into defaults, keeping only known keys."""
     if not isinstance(data, dict):
+        if passive:
+            raise ValueError("Invalid gate task")
         return defaults
     merged = dict(defaults)
     updates: dict[str, object] = {}
@@ -23,34 +27,56 @@ def _merge_task_data(data: object, defaults: dict[str, object]) -> dict[str, obj
     return merged
 
 
+def _verify_passive_task(root: Path, task_path: Path) -> None:
+    if not task_path.resolve().is_relative_to(root.resolve()) or task_path.is_symlink():
+        raise ValueError("Invalid task location")
+    if task_path.exists() and (
+        not task_path.is_file() or task_path.stat().st_size > 262144
+    ):
+        raise ValueError("Unsupported task file")
+
+
 def _read_pipeline_task(
     root: Path,
     pipeline: str,
     phase: str,
     defaults: dict[str, object],
+    session_id: str | None = None,
 ) -> tuple[dict[str, object], int | None]:
     from cortex.tools.session.pipeline_handoff_session import get_session_id
 
-    session_id = get_session_id(root, mint=False)
+    passive = session_id is not None
+    if session_id is None:
+        session_id = get_session_id(root, mint=False)
     if not session_id:
         return defaults, None
     session_root = get_cortex_path(root, CortexResourceType.SESSION)
     task_path = session_root / session_id / pipeline / f"{phase}-task.json"
+    if passive:
+        _verify_passive_task(root, task_path)
     try:
         with task_path.open(encoding="utf-8") as task:
             data: object = json.load(task)
             # AI: Read the timestamp of the same file snapshot as the JSON.
             written = os.fstat(task.fileno()).st_mtime_ns
-    except (OSError, json.JSONDecodeError):
+    except FileNotFoundError:
         return defaults, None
-    return _merge_task_data(data, defaults), written
+    except (OSError, json.JSONDecodeError):
+        if passive:
+            raise
+        return defaults, None
+    return _merge_task_data(data, defaults, passive), written
 
 
 def read_pipeline_phase_config(
-    root: Path, pipeline: str, phase: str, defaults: dict[str, object]
+    root: Path,
+    pipeline: str,
+    phase: str,
+    defaults: dict[str, object],
+    session_id: str | None = None,
 ) -> dict[str, object]:
     """Read config for a pipeline phase from its task file. Falls back to defaults."""
-    return _read_pipeline_task(root, pipeline, phase, defaults)[0]
+    return _read_pipeline_task(root, pipeline, phase, defaults, session_id)[0]
 
 
 def prefer_newer_fix_checks(
@@ -58,14 +84,15 @@ def prefer_newer_fix_checks(
     defaults: dict[str, object],
     commit: dict[str, object],
     fix_intents: tuple[str, ...],
+    session_id: str | None = None,
 ) -> dict[str, object]:
     """Use the latest explicit Fix scope without removing the Commit task."""
-    fix, fix_time = _read_pipeline_task(root, "fix", "checks", defaults)
+    fix, fix_time = _read_pipeline_task(root, "fix", "checks", defaults, session_id)
     intent = fix.get("gate_intent")
     if fix_time is None or intent is None:
         return commit
     current_commit, commit_time = _read_pipeline_task(
-        root, "commit", "checks", defaults
+        root, "commit", "checks", defaults, session_id
     )
     if commit_time is not None and commit_time > fix_time:
         return current_commit

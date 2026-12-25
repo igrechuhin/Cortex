@@ -3,20 +3,14 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import subprocess
-import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
-from typing import cast
 
 import pytest
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-from mcp.types import ListRootsResult, Root, TextContent
-from pydantic import FileUrl
+from mcp import ClientSession
 
 from cortex.core.runtime_state import (
     RuntimeDatabase,
@@ -30,6 +24,7 @@ from cortex.memory.temporal_store import (
     TemporalFactCategory,
     TemporalMemoryStore,
 )
+from tests.helpers.runtime_protocol import call_runtime, connect_runtime
 
 _SESSION_ID = "runtime-protocol-session"
 _LEGACY_SUBJECT = "legacy-milestone"
@@ -54,67 +49,32 @@ def _commit_fixture(root: Path, message: str) -> None:
 
 @asynccontextmanager
 async def _connect(root: Path) -> AsyncIterator[ClientSession]:
-    source = Path(__file__).resolve().parents[2] / "src"
-    parameters = StdioServerParameters(
-        command=sys.executable,
-        args=["-m", "cortex.main"],
-        cwd=root,
-        env={
-            **os.environ,
-            "PYTHONPATH": str(source),
-            "CORTEX_PIPELINE_SESSION_ID": _SESSION_ID,
-            "CORTEX_SKIP_SYNAPSE_UPDATE": "1",
-            "CORTEX_USE_FALLBACK_ROOT": "0",
-            "CORTEX_EXPERIENCE_RECORDING": "1",
-        },
-    )
-
-    async def roots(context: object) -> ListRootsResult:
-        return ListRootsResult(
-            roots=[Root(uri=FileUrl(root.as_uri()), name="runtime-fixture")]
+    async with connect_runtime(root, _SESSION_ID) as session:
+        binding = await call_runtime(
+            session, "session", operation="runtime_state_status"
         )
-
-    async with stdio_client(parameters) as (reader, writer):
-        async with ClientSession(reader, writer, list_roots_callback=roots) as session:
-            _ = await session.initialize()
-            binding = await _call(session, "session", operation="runtime_state_status")
-            assert binding["project_root"] == str(root.resolve()), binding
-            yield session
-
-
-async def _call(
-    session: ClientSession, tool: str, **arguments: object
-) -> dict[str, object]:
-    result = await session.call_tool(tool, arguments)
-    raw = "\n".join(
-        item.text for item in result.content if isinstance(item, TextContent)
-    )
-    assert not result.is_error, raw
-    data = cast(dict[str, object], json.loads(raw))
-    inner = data.get("result", data)
-    return cast(
-        dict[str, object], json.loads(inner) if isinstance(inner, str) else inner
-    )
+        assert binding["project_root"] == str(root.resolve()), binding
+        yield session
 
 
 async def _record_pipeline(session: ClientSession) -> None:
-    init = await _call(
+    init = await call_runtime(
         session, "pipeline_handoff", operation="init", pipeline="implement"
     )
     assert init["status"] == "ok", init
-    result = await _call(
+    result = await call_runtime(
         session,
         "pipeline_handoff",
         operation="write",
         pipeline="implement",
         phase="select",
-        data={"status": "passed"},
+        data={"status": "passed", "selected_step": "runtime fixture"},
     )
     assert result["status"] == "ok", result
 
 
 async def _read_timeline(session: ClientSession) -> dict[str, object]:
-    return await _call(
+    return await call_runtime(
         session,
         "manage_file",
         operation="memory_timeline",
@@ -143,7 +103,7 @@ async def test_runtime_state_first_launch_is_invisible_to_git(
     _ = (tmp_path / manifest).write_text("# Synthetic language fixture\n")
     async with _connect(tmp_path) as session:
         await _assert_runtime_not_stageable(tmp_path, session)
-        refused = await _call(
+        refused = await call_runtime(
             session,
             "update_memory_bank",
             operation="log_append",
@@ -198,11 +158,13 @@ def _seed_legacy_runtime(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[Pa
 
 async def _assert_legacy_state_reopened(session: ClientSession) -> None:
     assert (await _read_timeline(session))["total"] == 1
-    resume = await _call(
+    resume = await call_runtime(
         session, "pipeline_handoff", operation="resume", pipeline="implement"
     )
-    assert resume["resumable"] is True, resume
-    assert resume["completed_phases"] == ["select"], resume
+    assert resume["resumable"] is False, resume
+    assert "Legacy" in str(resume["reason"])
+    assert resume["completed_phases"] == []
+    assert resume["observed_completed_phases"] == ["select"], resume
 
 
 async def _untrack_preserving_index(
@@ -213,10 +175,10 @@ async def _untrack_preserving_index(
     _ = (root / "project.txt").write_text("unrelated staging\n")
     _ = _git(root, "add", "--", "project.txt")
     unrelated = _git(root, "ls-files", "--stage", "--", "project.txt")
-    status = await _call(session, "session", operation="runtime_state_status")
+    status = await call_runtime(session, "session", operation="runtime_state_status")
     assert status["tracked_legacy_paths"] == names, status
 
-    cleaned = await _call(session, "session", operation="runtime_state_untrack")
+    cleaned = await call_runtime(session, "session", operation="runtime_state_untrack")
     assert (
         cleaned["status"] == "success" and cleaned["staged_deletions"] == names
     ), cleaned
@@ -226,7 +188,7 @@ async def _untrack_preserving_index(
         _git(root, "check-ignore", "--", name).decode().strip() == name
         for name in names
     )
-    retry = await _call(session, "session", operation="runtime_state_untrack")
+    retry = await call_runtime(session, "session", operation="runtime_state_untrack")
     assert retry["status"] == "success" and retry["staged_deletions"] == [], retry
     _ = _git(root, "restore", "--staged", "--", "project.txt")
 

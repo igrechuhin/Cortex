@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.experience.models import ExperienceNodeStatus
@@ -25,6 +25,13 @@ from cortex.experience.recorder import (
     experience_session_id,
 )
 from cortex.experience.store_core import ExperienceStoreCore
+from cortex.experience.workflow_recovery import (
+    RECOVERY_ERRORS,
+    RecoveryDetails,
+    check_continuation,
+    check_lineage,
+    verify_run,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +41,7 @@ RESUME_TTL_ENV = "CORTEX_RESUME_TTL_SECONDS"
 DEFAULT_RESUME_TTL_SECONDS = 4 * 3600.0
 
 
-class ResumePlan(BaseModel):
+class ResumePlan(RecoveryDetails):
     """Continuation instructions derived from the experience-store frontier."""
 
     resumable: bool
@@ -43,6 +50,7 @@ class ResumePlan(BaseModel):
     session_id: str | None = None
     handoff_dir: str | None = None
     completed_phases: list[str] = Field(default_factory=list)
+    observed_completed_phases: list[str] = Field(default_factory=list)
     frontier_phase: str | None = None
     frontier_status: ExperienceNodeStatus | None = None
     handoff_mismatch: list[str] = Field(default_factory=list)
@@ -99,7 +107,7 @@ def _find_run(
     runs = core.incomplete_runs(ttl, now)
     own_id = experience_session_id(session_id, pipeline)
     for run in runs:
-        if run.session_id == own_id:
+        if run.session_id == own_id and run.owner not in excluded_owners:
             return run
     for run in runs:
         if run.pipeline == pipeline and run.owner not in excluded_owners:
@@ -148,6 +156,7 @@ def _plan_from_run(
     project_root: Path,
     run: IncompleteRun,
     pipeline: str,
+    now: datetime | None,
 ) -> ResumePlan:
     view = core.frontier(run.session_id)
     if view is None:
@@ -159,17 +168,43 @@ def _plan_from_run(
     mismatch = sorted(set(_handoff_completed_phases(handoff_dir)) ^ set(completed))
     resumable = run.frontier_status is not ExperienceNodeStatus.FAILED
     reason = _plan_reason(resumable, completed)
-    return ResumePlan(
+    plan = ResumePlan(
         resumable=resumable,
         reason=reason,
         pipeline=pipeline,
         session_id=owner or None,
         handoff_dir=str(handoff_dir) if owner else None,
-        completed_phases=completed,
+        observed_completed_phases=completed,
         frontier_phase=view.frontier_phase,
         frontier_status=run.frontier_status,
         handoff_mismatch=mismatch,
     )
+    return _verified_plan(core, project_root, run, plan, handoff_dir, now)
+
+
+def _verified_plan(
+    core: ExperienceStoreCore,
+    root: Path,
+    run: IncompleteRun,
+    plan: ResumePlan,
+    directory: Path,
+    now: datetime | None,
+) -> ResumePlan:
+    try:
+        history = verify_run(root, directory, now)
+        check_lineage(history, core.list_nodes(run.session_id))
+        if plan.handoff_mismatch or history.events[-1].phase != plan.frontier_phase:
+            raise ValueError("Workflow frontier mismatch")
+        plan = plan.model_copy(
+            update=RecoveryDetails.describe(history, now).model_dump()
+        )
+        plan.completed_phases = plan.observed_completed_phases
+        check_continuation(root, history)
+    except RECOVERY_ERRORS as exc:
+        if plan.resumable:
+            plan.reason = str(exc)
+        plan.resumable = False
+    return plan
 
 
 def build_resume_plan(
@@ -204,4 +239,4 @@ def build_resume_plan(
         return not_resumable(
             pipeline, f"no incomplete run recorded for pipeline '{pipeline}'"
         )
-    return _plan_from_run(core, project_root, run, pipeline)
+    return _plan_from_run(core, project_root, run, pipeline, now)

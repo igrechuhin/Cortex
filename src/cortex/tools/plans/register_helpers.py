@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from cortex.core.constants import MemoryBankFile
 from cortex.core.models import PlanStatus
 from cortex.core.plan_metadata import resolve_plan_status_token
+from cortex.tools.files.artifact_migration_markdown import destination_spans
 from cortex.tools.models_base import ToolResultStatus
 from cortex.tools.plans.entries_content import extract_plan_path_from_bullet
 from cortex.tools.plans.register_models import RegisterPlanResult
@@ -145,6 +146,11 @@ def registration_plan_path(line: str) -> str | None:
         line,
     ):
         return None
+    # AI: A Markdown citation in another task must never become a second
+    # registration or cause that task to be removed during archival.
+    if "](" in line:
+        for start, end in reversed(destination_spans(line)):
+            line = line[:start] + line[end:]
     return extract_plan_path_from_bullet(line)
 
 

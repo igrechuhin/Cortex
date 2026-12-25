@@ -27,7 +27,7 @@ def test_python_filter_is_one_argv_element_without_global_coverage(
     selection = "central_bank and not slow"
     completed = subprocess.CompletedProcess(["python3"], 0, "2 passed in 0.2s", "")
     with (
-        patch.object(adapter, "_get_command", return_value="python3"),
+        patch.object(adapter, "get_command", return_value="python3"),
         patch("subprocess.run", return_value=completed) as run,
     ):
         _ = adapter.run_tests(test_filter=selection)
@@ -41,7 +41,7 @@ def test_python_default_retains_coverage_threshold(tmp_path: Path) -> None:
     adapter = PythonAdapter(str(tmp_path))
     completed = subprocess.CompletedProcess(["python3"], 0, "2 passed in 0.2s", "")
     with (
-        patch.object(adapter, "_get_command", return_value="python3"),
+        patch.object(adapter, "get_command", return_value="python3"),
         patch.object(adapter, "_pytest_parallel_requested", return_value=False),
         patch("subprocess.run", return_value=completed) as run,
     ):
@@ -57,7 +57,7 @@ def test_python_collection_uses_same_selection(tmp_path: Path) -> None:
     completed = subprocess.CompletedProcess(["python3"], 0, "2 passed in 0.2s", "")
     progress: list[tuple[int, int]] = []
     with (
-        patch.object(adapter, "_get_command", return_value="python3"),
+        patch.object(adapter, "get_command", return_value="python3"),
         patch("subprocess.run", side_effect=[collected, completed]) as run,
     ):
         _ = adapter.run_tests(
@@ -93,7 +93,7 @@ def test_python_run_passes_expression_without_shell(tmp_path: Path) -> None:
     adapter = PythonAdapter(str(tmp_path))
     completed = subprocess.CompletedProcess(["python3"], 0, "2 passed in 0.2s", "")
     with (
-        patch.object(adapter, "_get_command", return_value="python3"),
+        patch.object(adapter, "get_command", return_value="python3"),
         patch("subprocess.run", return_value=completed) as run,
     ):
         result = adapter.run_tests(test_filter="central_bank", timeout=9)

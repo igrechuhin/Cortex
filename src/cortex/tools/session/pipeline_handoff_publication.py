@@ -155,7 +155,10 @@ def _verify_complete(
         return _verdict(
             PhaseResultStatus.UNCERTAIN, "Result, manifest and history disagree"
         )
-    return _verify_manifest(state, receipt, incoming)
+    # AI: Older receipts kept some current config fields in the result itself.
+    # Their values are already bound by the verified request and result digests.
+    separated = {key: value for key, value in incoming.items() if key not in payload}
+    return _verify_manifest(state, receipt, separated)
 
 
 def _matching_history(

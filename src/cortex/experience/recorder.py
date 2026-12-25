@@ -13,6 +13,7 @@ import logging
 import os
 from pathlib import Path
 
+from cortex.core.phase_outcomes import phase_outcome
 from cortex.core.runtime_state import experience_db_path as experience_db_path
 from cortex.experience.artifacts import store_artifact
 from cortex.experience.embedding_index_core import EmbeddingIndexCore
@@ -73,14 +74,9 @@ def experience_session_id(session_id: str, pipeline: str) -> str:
 
 
 def _node_status(status: str) -> ExperienceNodeStatus:
-    lowered = status.strip().lower()
-    if lowered == ExperienceNodeStatus.PENDING.value:
+    if status.lower() == ExperienceNodeStatus.PENDING.value:
         return ExperienceNodeStatus.PENDING
-    if lowered == ExperienceNodeStatus.RUNNING.value:
-        return ExperienceNodeStatus.RUNNING
-    if lowered == ExperienceNodeStatus.FAILED.value:
-        return ExperienceNodeStatus.FAILED
-    return ExperienceNodeStatus.COMPLETED
+    return ExperienceNodeStatus(phase_outcome(status).value)
 
 
 def _last_phase_event_status(

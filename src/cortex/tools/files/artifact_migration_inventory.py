@@ -73,6 +73,19 @@ def _excluded(root: Path, path: Path) -> bool:
     ) or any(path.is_relative_to(root / relative) for relative in _SKIP_ROOTS)
 
 
+def editable_reference(root: Path, path: Path) -> bool:
+    """Keep reference edits within authored Markdown and outside wiki snapshots."""
+    return (
+        path.is_relative_to(root)
+        and ".." not in path.relative_to(root).parts
+        and path.suffix.lower() == ".md"
+        and not _excluded(root, path)
+        and not path.is_relative_to(
+            get_cortex_path(root, CortexResourceType.WIKI) / "sources"
+        )
+    )
+
+
 def _walk_markdown(root: Path, anchor: Path) -> list[Path]:
     """Walk only reference-eligible directories, never following directory links."""
     validate_contained_path(anchor, root)

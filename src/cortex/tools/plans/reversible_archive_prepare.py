@@ -14,8 +14,8 @@ from cortex.core.plan_acceptance import acceptance_error
 from cortex.core.plan_archive_category import ReversibleArchiveCategory
 from cortex.core.plan_identity import build_plan_identity_index
 from cortex.core.plan_metadata import read_frontmatter_fields, read_plan_status_metadata
-from cortex.tools.files.artifact_migration_links import rewrite_links
 from cortex.tools.models_base import StrictBaseModel
+from cortex.tools.plans.archive_links import relocated_markdown
 from cortex.tools.plans.cancellation_prepare import (
     replace_plan_status_scalar,
     rewrite_moved_plan_roadmap_links,
@@ -160,13 +160,9 @@ def _plan_status(plan: str) -> PlanStatus:
 
 
 def _move_plan_links(paths: ArchivePreimages) -> str:
-    return rewrite_links(
-        paths.plan.encode(),
-        paths.source,
-        paths.destination,
-        {paths.source: paths.destination},
-        paths.root,
-    ).decode()
+    return relocated_markdown(
+        paths.root, paths.source, paths.plan, paths.source, paths.destination
+    )
 
 
 def _move_roadmap_links(paths: ArchivePreimages, roadmap: str) -> str:

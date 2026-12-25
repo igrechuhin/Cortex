@@ -8,16 +8,16 @@
   "when_to_use": "Running MCP tool evaluations, eval-guided model upgrades, capturing structured EvaluationReport with score, gaps, and stored path.",
   "workflow_sequences": [
     "run_tool_evaluation(...) → manage_file(operation='read') to analyse → manage_file(operation='write') to store when gaps found",
-    "skill_pack(operation=\"execute\", pack_name=\"evaluation\") — runs run→analyse→store cycle automatically"
+    "The evaluation workflow requires an evaluation runner and a compatible report writer."
   ],
   "example_invocations": [
     "run_tool_evaluation(...)",
     "skill_pack(operation=\"execute\", pack_name=\"evaluation\")"
   ],
   "troubleshooting_tips": [
+    "The bundled registry lacks run_tool_evaluation. Execution stops before the first call.",
     "Eval results are stored under .cortex/evals or cache; use get_structure_info for paths.",
-    "store phase is skipped when analyse.passed is True (no gaps found).",
-    "If run_tool_evaluation is not in registry, the workflow will fail at the run phase."
+    "The store phase is skipped when analyse.passed is true."
   ],
   "keywords": ["evaluation", "eval", "model", "run_tool_evaluation", "score", "gaps", "report"],
   "workflow": {

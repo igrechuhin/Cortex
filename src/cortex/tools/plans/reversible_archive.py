@@ -11,6 +11,7 @@ from cortex.core.models import OperationStatus, PlanStatus
 from cortex.core.plan_archive_category import ReversibleArchiveCategory
 from cortex.core.usage_context import get_or_resolve_project_root
 from cortex.tools.models_base import StrictBaseModel
+from cortex.tools.plans.archive_links import preview_references
 from cortex.tools.plans.completion_transaction import run_completion_transaction
 from cortex.tools.plans.completion_transaction_models import (
     ReversibleArchiveAction,
@@ -66,6 +67,7 @@ class ArchiveResult(StrictBaseModel):
     projected_status: PlanStatus | None = None
     operation_id: str | None = None
     idempotent_replay: bool = False
+    reference_updates: list[str] | None = None
     recovery_required: bool = False
     error: str | None = None
 
@@ -106,6 +108,9 @@ def _preview(
         action=action,
         category=inputs.category,
         dry_run=True,
+        reference_updates=preview_references(
+            root, paths.source, paths.destination, prepared.files
+        ),
         approval=ArchiveApproval(**request.model_dump(), project_root=str(root)),
         source=paths.source.relative_to(root).as_posix(),
         destination=paths.destination.relative_to(root).as_posix(),

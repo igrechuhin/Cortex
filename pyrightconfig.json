@@ -7,6 +7,7 @@
     "src",
     "scripts",
     ".cortex/synapse/scripts/python",
+    ".cortex/synapse/scripts/shared",
     ".cortex/synapse/scripts/swift"
   ],
 

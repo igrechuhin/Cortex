@@ -41,7 +41,7 @@ def _quality_workflow_phases() -> list[SkillWorkflowPhase]:
         SkillWorkflowPhase(
             name="gate_1",
             tool="run_quality_gate",
-            required=True,
+            required=False,
             max_iterations=1,
             outputs=["preflight_passed", "status"],
             success_condition=_GATE_SUCCESS,
@@ -116,7 +116,7 @@ def test_execute_workflow_gate_passes_first_time() -> None:
 
 
 def test_execute_workflow_autofix_runs_when_gate_fails_then_passes() -> None:
-    """Gate fails → autofix runs once → gate_2 passes → result.passed True."""
+    """Gate fails and the custom retry fixture exercises its full retry cap."""
     # Arrange
     manifest = _quality_manifest()
     call_log: list[str] = []
@@ -143,8 +143,8 @@ def test_execute_workflow_autofix_runs_when_gate_fails_then_passes() -> None:
     # gate_1 failed → autofix ran → gate_2 passed
     assert "gate" in call_log
     assert "autofix" in call_log
-    # At least gate_1, autofix (1 iter), gate_2
-    assert result.iterations >= 3
+    # One gate, three explicitly requested retries and the final gate.
+    assert result.iterations == 5
 
 
 def test_execute_workflow_retry_cap_enforced() -> None:
@@ -170,7 +170,7 @@ def test_execute_workflow_retry_cap_enforced() -> None:
 
     # Assert
     # autofix runs at most max_iterations=3 times
-    assert len(autofix_calls) <= 3
+    assert len(autofix_calls) == 3
     # gate_2 still runs and fails → overall passed=False
     assert result.passed is False
 

@@ -85,7 +85,7 @@ def _plan_error_invalid_operation(operation: str) -> str:
             "Invalid operation "
             f"'{operation}'. Use create, list, get, complete, register, enrich, "
             "graph, archive_completed, repair_status, repair_acceptance_baseline, "
-            "continue_step, approve_step, "
+            "repair_archive_links, continue_step, approve_step, "
             "finalize_step, set_execution, mark_blocked, archive_cancelled, archive_plan, or restore_plan."
         ),
         error="Invalid operation",
@@ -470,6 +470,10 @@ async def _handle_special_plan_operations(
         from cortex.tools.plans.mark_blocked import reject_manual_block
 
         return reject_manual_block()
+    if op == PlanToolOperation.REPAIR_ARCHIVE_LINKS:
+        from cortex.tools.plans.archive_link_repair import repair_archive_links
+
+        return await repair_archive_links(request.slug, request.content, ctx)
     if op == PlanToolOperation.ARCHIVE_COMPLETED:
         return await _plan_handle_archive_completed(ctx)
     if op == PlanToolOperation.ARCHIVE_CANCELLED:
@@ -621,6 +625,14 @@ async def plan(
     is neither completion nor implicit authority to perform plan actions.
     ``mark_blocked`` refuses agent-originated manual blocks. Operator holds
     are read from host administrator policy and reconciled through ``register``.
+    All plan archive and restore operations automatically rebase local links
+    in the moved plan and update incoming links in authored Markdown.
+    Previews list additional affected documents in ``reference_updates``.
+    ``repair_archive_links`` scans for existing broken Markdown links to
+    uniquely identified archived plans. Optionally limit targets by ``slug``.
+    Omit content to preview. Apply with content JSON {"dry_run": false},
+    optionally passing the returned digest as ``expected_preview_digest``.
+    Ambiguous and missing plans are reported without guessing.
     ``archive_cancelled`` requires an exact root active slug and content JSON
     with expected_sha256 (raw-byte digest), reason (nonempty), and dry_run
     (boolean). It archives the plan as CANCELLED, retires its live roadmap

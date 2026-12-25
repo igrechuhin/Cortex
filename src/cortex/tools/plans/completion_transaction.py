@@ -12,7 +12,10 @@ from cortex.core.exceptions import (
 )
 from cortex.core.file_system import FileSystemManager
 from cortex.core.models import OperationStatus
-from cortex.tools.plans.completion_io import write_owned_exact_text
+from cortex.tools.plans.completion_io import (
+    write_owned_exact_text,
+    write_owned_reference,
+)
 from cortex.tools.plans.completion_models import CompletePlanResult
 from cortex.tools.plans.completion_transaction_io import (
     cleanup_completed_records,
@@ -99,16 +102,6 @@ def _success_result(
     )
 
 
-def _phase_for_file(key: CompletionFileKey) -> CompletionPhase:
-    return {
-        CompletionFileKey.PLAN: CompletionPhase.PLAN_WRITTEN,
-        CompletionFileKey.ROADMAP: CompletionPhase.ROADMAP_WRITTEN,
-        CompletionFileKey.ARCHIVE_HISTORY: CompletionPhase.ARCHIVE_HISTORY_WRITTEN,
-        CompletionFileKey.ACTIVE_CONTEXT: CompletionPhase.ACTIVE_WRITTEN,
-        CompletionFileKey.PROGRESS: CompletionPhase.PROGRESS_WRITTEN,
-    }[key]
-
-
 async def _write_record_files(
     project_root: Path,
     operations_root: Path,
@@ -126,8 +119,14 @@ async def _write_record_files(
         after = read_payload(operations_root, item.after_payload)
         if before != after:
             target = resolve_record_file(project_root, item)
-            await writer(manager, target, after, item.before_hash, item.before_exists)
-        save_record_phase(path, record, _phase_for_file(item.key))
+            write = (
+                write_owned_reference
+                if item.key == CompletionFileKey.REFERENCE
+                else writer
+            )
+            await write(manager, target, after, item.before_hash, item.before_exists)
+        if item.key != CompletionFileKey.REFERENCE:
+            save_record_phase(path, record, item.written_phase())
 
 
 def _archive(project_root: Path, record: CompletionOperationRecord) -> None:

@@ -87,6 +87,11 @@ class PhpAdapter(FrameworkAdapter):
             return str(vendor)
         return shutil.which(tool)
 
+    def test_runner_path(self) -> str | None:
+        """Select the framework runner without starting PHP."""
+        runner = self._info.test_framework if self._info else None
+        return self._tool_path(runner or "phpunit") or self._tool_path("pest")
+
     def _run(
         self, cmd: list[str], timeout: int | None = None
     ) -> subprocess.CompletedProcess[str]:
@@ -108,8 +113,7 @@ class PhpAdapter(FrameworkAdapter):
         include_slow_tests: bool = False,
     ) -> TestResult:
         """Run PHPUnit/Pest and parse the JUnit and Clover XML reports."""
-        runner = self._info.test_framework if self._info else None
-        binary = self._tool_path(runner or "phpunit") or self._tool_path("pest")
+        binary = self.test_runner_path()
         if binary is None:
             return _empty_test_result(
                 "PHPUnit/Pest not found in vendor/bin or PATH",

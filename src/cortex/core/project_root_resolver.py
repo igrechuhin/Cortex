@@ -257,8 +257,16 @@ async def resolve_project_root_async(
     Returns:
         Resolved absolute Path to project root.
     """
+    root = await resolve_project_root_passively(project_root, ctx)
+    return await _return_root_with_wiki_bootstrap(root)
+
+
+async def resolve_project_root_passively(
+    project_root: str | None, ctx: MCPContext | None
+) -> Path:
+    """Resolve the same workspace without creating a wiki or loading managers."""
     if project_root:
-        return await _return_root_with_wiki_bootstrap(get_project_root(project_root))
+        return get_project_root(project_root)
     # AI: Some MCP client bridges may not expose roots/list, so fallback CWD can
     # point to the Cortex repo instead of the active workspace. Reuse usage-context
     # root first when already set by ensure_usage_context in the tool pipeline.
@@ -266,19 +274,19 @@ async def resolve_project_root_async(
 
     usage_root = get_current_project_root()
     if usage_root is not None:
-        return await _return_root_with_wiki_bootstrap(usage_root)
+        return usage_root
     use_fallback = os.environ.get("CORTEX_USE_FALLBACK_ROOT", "").strip().lower()
     if use_fallback in ("1", "true", "yes"):
         logger.info(
             "project_root_resolver: using fallback root (CORTEX_USE_FALLBACK_ROOT=1)"
         )
         root_fb = await asyncio.to_thread(_fallback_root)
-        return await _return_root_with_wiki_bootstrap(root_fb)
+        return root_fb
     if ctx is None and cached_root is not None:
-        return await _return_root_with_wiki_bootstrap(cached_root)
+        return cached_root
     if ctx is not None:
         request_root = await _root_from_request(ctx)
         if request_root is not None:
-            return await _return_root_with_wiki_bootstrap(request_root)
+            return request_root
     fallback_root = await asyncio.to_thread(_fallback_root)
-    return await _return_root_with_wiki_bootstrap(fallback_root)
+    return fallback_root

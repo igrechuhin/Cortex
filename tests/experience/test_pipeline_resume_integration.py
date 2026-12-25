@@ -37,7 +37,14 @@ def session_env(monkeypatch: pytest.MonkeyPatch) -> str:
 
 def _complete_phase(root: Path, pipeline: str, phase: str) -> None:
     _ = op_mark_running(root, pipeline, phase)
-    _ = op_write_result(root, pipeline, phase, '{"status": "passed"}')
+    evidence = {
+        "select": {"selected_step": "example"},
+        "code": {"step_fully_complete": True, "files_changed": ["main.py"]},
+        "review": {"review_outcome": "no_gaps"},
+        "finalize": {"memory_bank_updated": True, "roadmap_entry": "removed"},
+    }
+    data = json.dumps({"status": "passed", **evidence[phase]})
+    _ = op_write_result(root, pipeline, phase, data)
 
 
 def _resume(root: Path, pipeline: str) -> dict[str, object]:
@@ -66,7 +73,7 @@ def test_crash_after_each_phase_resumes_at_next(
     assert plan["session_id"] == session_env
 
 
-def test_crash_mid_phase_resumes_at_running_phase(
+def test_resume_during_active_phase_reports_running_without_restarting(
     tmp_path: Path, session_env: str
 ) -> None:
     # Arrange: crash while "code" was running.
@@ -77,7 +84,8 @@ def test_crash_mid_phase_resumes_at_running_phase(
     plan = _resume(tmp_path, "implement")
 
     # Assert: "code" never committed, so it is not skipped on resume.
-    assert plan["resumable"] is True
+    assert plan["resumable"] is False
+    assert "Worker still active" in str(plan["reason"])
     assert plan["completed_phases"] == ["select"]
     assert plan["frontier_phase"] == "code"
     assert plan["frontier_status"] == "running"
@@ -198,9 +206,10 @@ def test_resume_plan_skips_live_sibling_owned_runs(
     assert excluded.resumable is False
     assert "no incomplete run" in excluded.reason
 
-    # Act (control): a dead-owned run remains a valid fallback.
+    # Act (control): a dead-owned legacy run remains visible without skip rights.
     fallback = build_resume_plan(tmp_path, session_env, "implement")
 
     # Assert
-    assert fallback.resumable is True
+    assert fallback.resumable is False
+    assert "Legacy" in fallback.reason
     assert fallback.session_id == "sibling-run"

@@ -45,13 +45,15 @@ def _project_schema_file(project_root: Path, name: str) -> Path:
     return get_cortex_path(project_root, CortexResourceType.SCHEMAS) / f"{name}.yaml"
 
 
-def _read_schema_text(name: str, project_root: Path) -> str:
+def _schema_path(name: str, project_root: Path) -> Path:
+    if not name or Path(name).name != name:
+        raise SchemaNotFoundError(name)
     project_file = _project_schema_file(project_root, name)
     if project_file.is_file():
-        return project_file.read_text(encoding="utf-8")
+        return project_file
     bundled = _bundled_schema_dir() / f"{name}.yaml"
     if bundled.is_file():
-        return bundled.read_text(encoding="utf-8")
+        return bundled
     raise SchemaNotFoundError(name)
 
 
@@ -95,10 +97,26 @@ def _build_merged_schema(
     return WorkflowSchema.model_validate(meta)
 
 
+def _read_schema(
+    name: str, project_root: Path, loaded_sources: list[Path] | None
+) -> dict[str, object]:
+    path = _schema_path(name, project_root)
+    text = path.read_text(encoding="utf-8")
+    if loaded_sources is not None:
+        loaded_sources.append(path)
+    parsed: object = yaml.safe_load(text)
+    raw = _as_mapping(name, parsed)
+    if "phases" not in raw:
+        msg = f"Workflow schema {name!r} missing phases"
+        raise ValueError(msg)
+    return raw
+
+
 def load_schema(
     name: str,
     project_root: Path,
     *,
+    loaded_sources: list[Path] | None = None,
     _resolve_stack: tuple[str, ...] = (),
 ) -> WorkflowSchema:
     """Load a workflow schema by stem (project ``.cortex/schemas`` first).
@@ -109,12 +127,7 @@ def load_schema(
     """
     if name in _resolve_stack:
         raise SchemaInheritanceCycleError(_resolve_stack + (name,))
-    text = _read_schema_text(name, project_root)
-    parsed: object = yaml.safe_load(text)
-    raw = _as_mapping(name, parsed)
-    if "phases" not in raw:
-        msg = f"Workflow schema {name!r} missing phases"
-        raise ValueError(msg)
+    raw = _read_schema(name, project_root, loaded_sources)
     child_phases = _parse_phases(raw["phases"])
     inherits = raw.get("inherits")
     if inherits is None:
@@ -122,7 +135,10 @@ def load_schema(
     if not isinstance(inherits, str):
         raise ValueError("inherits must be a string schema name when set")
     parent = load_schema(
-        inherits, project_root, _resolve_stack=_resolve_stack + (name,)
+        inherits,
+        project_root,
+        loaded_sources=loaded_sources,
+        _resolve_stack=_resolve_stack + (name,),
     )
     merged = _merge_phase_lists(parent.phases, child_phases)
     return _build_merged_schema(raw, merged)

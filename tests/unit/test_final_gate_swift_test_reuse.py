@@ -284,6 +284,19 @@ def test_phase_a_reconnect_reuses_only_verified_swift_tests(
     assert ("reused_test_evidence" in result) is (scenario == "valid")
 
 
+_PREFLIGHT_RESULT: dict[str, object] = {"status": "complete", "snapshot_ref": "fixture"}
+_CHECKS_RESULT: dict[str, object] = {
+    "status": "passed",
+    "preflight_passed": True,
+    "coverage": 0.92,
+}
+_VALIDATE_RESULT: dict[str, object] = {
+    "status": "passed",
+    "timestamps_valid": True,
+    "roadmap_sync_valid": True,
+}
+
+
 async def _commit_write(
     caller: str, phase: str, fields: dict[str, object]
 ) -> dict[str, object]:
@@ -294,7 +307,9 @@ async def _commit_write(
         result = await pipeline_handoff()
     else:
         result = await pipeline_handoff(data=payload)
-    return json.loads(result)
+    parsed = json.loads(result)
+    assert parsed["status"] == "ok", parsed
+    return parsed
 
 
 async def _configure_standard_commit(
@@ -331,9 +346,11 @@ async def _configure_standard_commit(
 
 
 async def _prepare_standard_final_gate(caller: str) -> None:
-    _ = await _commit_write(caller, "checks", {"status": "passed", "coverage": 0.92})
-    _ = await _commit_write(caller, "docs", {"status": "complete"})
-    _ = await _commit_write(caller, "validate", {"status": "passed"})
+    _ = await _commit_write(caller, "checks", _CHECKS_RESULT)
+    _ = await _commit_write(
+        caller, "docs", {"status": "complete", "docs_phase_passed": True}
+    )
+    _ = await _commit_write(caller, "validate", _VALIDATE_RESULT)
     if caller == "marked":
         _ = await pipeline_handoff(
             operation="mark_running", pipeline="commit", phase="final-gate"
@@ -368,7 +385,7 @@ async def test_standard_commit_gate_routes_and_validates_evidence(
         reuse_enabled=enabled,
         trust_symlink_metadata=scenario == "symlink_cache",
     )
-    _ = await _commit_write(caller, "preflight", {"status": "complete"})
+    _ = await _commit_write(caller, "preflight", _PREFLIGHT_RESULT)
     environment = LocalExecutionEnvironment()
     assert (await gate.run_quality_gate_inner(None, environment))["success"] is True
     await _prepare_standard_final_gate(caller)
@@ -393,7 +410,7 @@ async def test_standard_final_reruns_when_phase_a_evidence_is_unusable(
     fixture = await _configure_standard_commit(
         tmp_path, monkeypatch, reuse_enabled=True
     )
-    _ = await _commit_write("native", "preflight", {"status": "complete"})
+    _ = await _commit_write("native", "preflight", _PREFLIGHT_RESULT)
     environment = LocalExecutionEnvironment()
     assert (await gate.run_quality_gate_inner(None, environment))["success"] is True
     await _prepare_standard_final_gate("native")

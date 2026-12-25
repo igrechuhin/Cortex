@@ -7,7 +7,7 @@ from pathlib import Path
 from cortex.core.constants import MemoryBankFile
 from cortex.core.models import OperationStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
-from cortex.tools.plans.completion_archive import archive_plan_file
+from cortex.tools.plans.completion_archive import archive_completed_plan
 from cortex.tools.plans.completion_content import (
     append_progress_entry_content,
     create_section_and_append,
@@ -348,7 +348,7 @@ async def apply_progress_and_archive(
                 f"{progress_result.error}"
             )
     if plan_file_name:
-        archive_path, archive_err = archive_plan_file(root, plan_file_name)
+        archive_path, archive_err = await archive_completed_plan(root, plan_file_name)
         if archive_err:
             result.status = OperationStatus.ERROR
             result.error = archive_err

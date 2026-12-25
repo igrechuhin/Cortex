@@ -7,36 +7,15 @@ import re
 
 from cortex.core.models import OperationStatus
 
+from .phase_contracts import RESULT_MODELS
+
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 # Allowlisted names only — derived from Synapse prompts and orchestrators.
-_VALID_PIPELINES: frozenset[str] = frozenset(
-    {"commit", "implement", "fix", "review", "analyze", "default"}
-)
-_VALID_PHASES: frozenset[str] = frozenset(
-    {
-        "preflight",
-        "checks",
-        "docs",
-        "candidate",
-        "validate",
-        "final-gate",
-        "select",
-        "code",
-        "review",
-        "finalize",
-        "verify",
-        "fix",
-        "coverage",
-        "quality",
-        "tests",
-        "gate_feedback",
-        "gate_iterations",
-        "context",
-        "session",
-        "tools",
-    }
-)
+_VALID_PIPELINES = frozenset({*RESULT_MODELS, "default"})
+_VALID_PHASES = frozenset(
+    phase for phases in RESULT_MODELS.values() for phase in phases
+) | {"gate_feedback", "gate_iterations"}
 
 
 def validate_pipeline(pipeline: str) -> str | None:

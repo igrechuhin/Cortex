@@ -16,10 +16,6 @@ from pydantic import ValidationError
 from cortex.core.file_system import FileSystemManager
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.memory.wal import WalOperation
-from cortex.tools.plans.completion_archive import (
-    CANCELLED_ARCHIVE_SUBDIR,
-    archive_subdir_for_plan,
-)
 from cortex.tools.plans.completion_transaction_models import (
     CancellationRequest,
     CompletionFileKey,
@@ -46,6 +42,14 @@ def utc_now_iso() -> str:
 def hash_text(content: str) -> str:
     """Return the FileSystemManager-compatible SHA-256 digest."""
     return "sha256:" + hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def payload_prefix(op_id: str, key: CompletionFileKey, relative: str) -> str:
+    """Keep legacy payload names and disambiguate multiple incoming documents."""
+    prefix = f"{op_id}.{key.value}"
+    if key == CompletionFileKey.REFERENCE:
+        return f"{prefix}.{hashlib.sha256(relative.encode()).hexdigest()}"
+    return prefix
 
 
 def request_fingerprint(request: PlanArchiveRequest) -> str:
@@ -195,6 +199,10 @@ def resolve_record_file(project_root: Path, item: CompletionFileRecord) -> Path:
     relative = Path(item.relative_path)
     if relative.is_absolute():
         raise ValueError("Completion operation contains an absolute file path")
+    if item.key == CompletionFileKey.REFERENCE:
+        from cortex.tools.plans.archive_links import validate_reference_path
+
+        return validate_reference_path(project_root, item.relative_path)
     target = project_root / relative
     anchor_type = (
         CortexResourceType.PLANS
@@ -262,6 +270,11 @@ def _validate_completion_move(
 
 def transaction_archive_subdir(request: PlanArchiveRequest, name: str) -> str | None:
     """Keep cancelled records in their own directory within the canonical archive."""
+    from cortex.tools.plans.completion_archive import (
+        CANCELLED_ARCHIVE_SUBDIR,
+        archive_subdir_for_plan,
+    )
+
     if isinstance(request, CancellationRequest):
         return CANCELLED_ARCHIVE_SUBDIR
     return archive_subdir_for_plan(name)

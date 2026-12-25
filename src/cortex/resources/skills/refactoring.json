@@ -7,6 +7,7 @@
     "Thread target_files and patterns from analyse phase into plan and apply phases automatically.",
     "Skip verify phase if apply failed to avoid misleading results."
   ],
+  "troubleshooting_tips": ["The bundled think tool does not return target_files or patterns. Execution stops before the first call."],
   "workflow": {
     "mode": "sequential",
     "phases": [
@@ -29,7 +30,6 @@
           "analyse.patterns": "patterns"
         },
         "outputs": ["plan_file_name"],
-        "condition": "analyse.get('status') == 'success'",
         "retry_condition": null,
         "max_iterations": 1
       },
@@ -42,7 +42,6 @@
           "plan.plan_file_name": "plan_file_name"
         },
         "outputs": ["files_modified"],
-        "condition": "plan.get('status') == 'success'",
         "retry_condition": null,
         "max_iterations": 1
       },
@@ -52,7 +51,6 @@
         "operation": null,
         "inputs": {},
         "outputs": ["preflight_passed"],
-        "condition": "apply.get('status') == 'success'",
         "retry_condition": null,
         "max_iterations": 1
       }

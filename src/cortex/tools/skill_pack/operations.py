@@ -6,14 +6,17 @@ discovery, loading, and workflow execution. Manifests are read from package reso
 MAX_REGISTERED_TOOLS without raising the limit.
 """
 
+import asyncio
+import inspect
 import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from cortex.core.constants import MCP_TOOL_TIMEOUT_FAST
 from cortex.core.mcp_stability import ensure_usage_context, mcp_tool_wrapper
+from cortex.core.phase_outcomes import PhaseStatus, phase_outcome
 from cortex.tools.response_builder import error_response, success_response
 from cortex.tools.skill_pack.models import (
     PhaseResult,
@@ -22,6 +25,17 @@ from cortex.tools.skill_pack.models import (
     SkillWorkflowResult,
 )
 from cortex.tools.skill_pack.scoring import PackScore, describe_match, rank_packs
+from cortex.tools.skill_pack.workflow_bindings import (
+    Inputs,
+    Tool,
+    bind_workflow,
+    evaluate,
+    lookup,
+    split_source,
+)
+from cortex.tools.skill_pack.workflow_bindings import (
+    installed_tools as _get_tool_registry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -122,234 +136,141 @@ def _do_discover(task_description: str, limit: int = 5) -> str:
     return json.dumps(result, indent=2)
 
 
-def _build_tool_registry() -> dict[str, Callable[..., object]]:
-    """Return a name→callable map for tools usable in skill workflows.
-
-    # AI: Deferred import to avoid circular dependencies; registry is built
-    # lazily on first execute call, not at module load time.
-    # plan is included so planning.json workflow phases can call it.
-    """
-    from cortex.tools.execution.pre_commit_zero_arg_tools import (  # noqa: PLC0415
-        autofix,
-        run_quality_gate,
-    )
-    from cortex.tools.files.crud_operations import manage_file  # noqa: PLC0415
-    from cortex.tools.plans.plan import plan  # noqa: PLC0415
-    from cortex.tools.session.sequential_thinking import think  # noqa: PLC0415
-
-    # AI: think and manage_file added for refactoring workflow analyse/apply phases.
-    return {
-        "run_quality_gate": run_quality_gate,
-        "autofix": autofix,
-        "plan": plan,
-        "think": think,
-        "manage_file": manage_file,
-    }
-
-
-# AI: Populated lazily on first execute call so module-level import stays clean.
-# Lowercase name avoids pyright reportConstantRedefinition on global reassignment.
-_tool_registry: dict[str, Callable[..., object]] | None = None
-
-
-def _get_tool_registry() -> dict[str, Callable[..., object]]:
-    """Return the shared tool registry, building it on first access."""
-    global _tool_registry  # noqa: PLW0603
-    if _tool_registry is None:
-        _tool_registry = _build_tool_registry()
-    return _tool_registry
-
-
-def _eval_condition(expr: str, ctx: dict[str, object]) -> bool:
-    """Evaluate a condition expression string against ctx. Returns True on error."""
-    try:
-        result = eval(expr, {"__builtins__": {}}, ctx)  # noqa: S307
-        return bool(result)
-    except Exception:
-        logger.debug("_eval_condition: failed to evaluate %r", expr)
-        return True
-
-
 def resolve_workflow_inputs(
-    phase: SkillWorkflowPhase,
-    ctx: dict[str, object],
-    phase_inputs: dict[str, dict[str, object]],
+    phase: SkillWorkflowPhase, ctx: dict[str, object], phase_inputs: Inputs
 ) -> dict[str, object]:
-    """Build kwargs for the tool call by resolving phase.inputs and caller phase_inputs.
-
-    # AI: Inputs map uses 'prior_phase.field' keys to thread outputs between phases.
-    # phase_inputs[phase.name] supplies caller-provided initial values (e.g. plan_title).
-    # Resolved prior-phase values are merged over caller values so data-passing always
-    # reflects actual tool output rather than stale caller input.
-    """
-    kwargs: dict[str, object] = dict(phase_inputs.get(phase.name, {}))
-    for src_key, param_name in phase.inputs.items():
-        # src_key format: "prior_phase_name.field_name"
-        parts = src_key.split(".", 1)
-        if len(parts) != 2:
-            continue
-        prior_phase_name, field_name = parts
-        prior_ctx = ctx.get(prior_phase_name)
-        if isinstance(prior_ctx, dict) and field_name in prior_ctx:
-            kwargs[param_name] = prior_ctx[field_name]
-    return kwargs
-
-
-def _call_tool(
-    tool_fn: Callable[..., object], kwargs: dict[str, object] | None = None
-) -> dict[str, object]:
-    """Call a tool function (sync or async coroutine) and return parsed JSON dict."""
-    import asyncio  # noqa: PLC0415
-    import inspect  # noqa: PLC0415
-
-    kw = kwargs or {}
-    if inspect.iscoroutinefunction(tool_fn):
-        result = asyncio.run(tool_fn(**kw))
-    else:
-        result = tool_fn(**kw)
-    if isinstance(result, str):
-        try:
-            parsed: dict[str, object] = json.loads(result)
-            return parsed
-        except json.JSONDecodeError:
-            return {"status": "error", "error": result}
-    if isinstance(result, dict):
-        return result  # type: ignore[return-value]
-    return {"status": "error", "error": f"Unexpected tool result type: {type(result)}"}
-
-
-def _run_phase_iteration(
-    tool_fn: Callable[..., object],
-    phase: SkillWorkflowPhase,
-    ctx: dict[str, object],
-    kwargs: dict[str, object],
-) -> tuple[bool, dict[str, object]]:
-    """Run one iteration of a phase tool call. Returns (passed, captured_outputs)."""
-    raw = _call_tool(tool_fn, kwargs)
-    captured = {k: raw.get(k) for k in phase.outputs if k in raw}
-    if phase.success_condition:
-        passed = _eval_condition(phase.success_condition, dict(raw))
-    else:
-        passed = raw.get("status") != "error"
-    # AI: Store phase outputs in ctx so later phases and retry_condition can read them.
-    ctx[phase.name] = dict(raw)
-    return passed, captured
-
-
-def _run_phase_retry_loop(
-    tool_fn: Callable[..., object],
-    phase: SkillWorkflowPhase,
-    ctx: dict[str, object],
-    kwargs: dict[str, object],
-) -> tuple[int, bool, dict[str, object]]:
-    """Run phase tool up to max_iterations; return (iterations, passed, outputs)."""
-    iterations, passed, last_outputs = 0, False, {}
-    for _ in range(phase.max_iterations):
-        iterations += 1
-        passed, last_outputs = _run_phase_iteration(tool_fn, phase, ctx, kwargs)
-        if phase.retry_condition and not _eval_condition(phase.retry_condition, ctx):
-            break
-        if not phase.retry_condition:
-            break
-    return iterations, passed, last_outputs
-
-
-def _build_phase_kwargs(
-    phase: SkillWorkflowPhase,
-    ctx: dict[str, object],
-    phase_inputs: dict[str, dict[str, object]],
-) -> dict[str, object]:
-    """Build tool call kwargs: resolve inputs then inject operation if set."""
-    kwargs = resolve_workflow_inputs(phase, ctx, phase_inputs)
-    # AI: Inject phase.operation into kwargs so tools like plan() receive the correct operation.
-    if phase.operation is not None and "operation" not in kwargs:
+    """Require each upstream output, even when the caller supplied a fallback."""
+    kwargs = dict(phase_inputs.get(phase.name, {}))
+    for source, target in phase.inputs.items():
+        producer, field = split_source(source)
+        values = lookup(ctx, producer)
+        if not isinstance(values, dict):
+            raise ValueError(f"Missing output object {producer}")
+        kwargs[target] = lookup(cast(dict[str, object], values), field)
+    if phase.operation is not None:
         kwargs["operation"] = phase.operation
     return kwargs
 
 
-def _execute_one_phase(
+async def _call_tool(tool: Tool, kwargs: dict[str, object]) -> dict[str, object]:
+    raw: object = tool(**kwargs)
+    if inspect.isawaitable(raw):
+        raw = await raw
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    if not isinstance(raw, dict):
+        raise ValueError("Expected an object from the workflow tool")
+    return cast(dict[str, object], raw)
+
+
+def _passed(phase: SkillWorkflowPhase, raw: dict[str, object]) -> bool:
+    status = phase_outcome(raw.get("status"))
+    if status is PhaseStatus.RUNNING:
+        raise ValueError(f"{phase.tool} is still running")
+    passed = status is PhaseStatus.COMPLETED
+    if phase.tool == "run_quality_gate":
+        preflight = lookup(raw, "preflight_passed")
+        if not isinstance(preflight, bool) or (preflight and not passed):
+            raise ValueError("Expected consistent Boolean preflight_passed")
+        passed = passed and preflight
+    if passed and phase.success_condition:
+        return evaluate(phase.success_condition, raw)
+    return passed
+
+
+async def _attempt(
+    tool: Tool,
     phase: SkillWorkflowPhase,
     ctx: dict[str, object],
-    handoff_fn: Callable[[str, str, dict[str, object]], None],
-    pack_name: str,
-    phase_inputs: dict[str, dict[str, object]],
+    kwargs: dict[str, object],
 ) -> PhaseResult:
-    """Execute a single workflow phase with retry logic. Returns PhaseResult."""
-    if phase.condition and not _eval_condition(phase.condition, ctx):
-        skipped = PhaseResult(name=phase.name, iterations=0, passed=True, skipped=True)
-        handoff_fn(pack_name, phase.name, skipped.model_dump(mode="json"))
-        return skipped
-    registry = _get_tool_registry()
-    if phase.tool not in registry:
-        err = PhaseResult(
-            name=phase.name,
-            iterations=0,
-            passed=False,
-            error=f"Tool not in registry: {phase.tool}",
-        )
-        handoff_fn(pack_name, phase.name, err.model_dump(mode="json"))
-        return err
-    kwargs = _build_phase_kwargs(phase, ctx, phase_inputs)
-    iters, passed, outputs = _run_phase_retry_loop(
-        registry[phase.tool], phase, ctx, kwargs
-    )
-    result = PhaseResult(
-        name=phase.name, iterations=iters, passed=passed, outputs=outputs
-    )
-    handoff_fn(pack_name, phase.name, result.model_dump(mode="json"))
-    return result
+    for iteration in range(1, phase.max_iterations + 1):
+        try:
+            raw = await _call_tool(tool, kwargs)
+            passed = _passed(phase, raw)
+            outputs = {
+                key: lookup(raw, key) for key in phase.outputs if passed or key in raw
+            }
+            ctx[phase.name] = {**outputs, "status": lookup(raw, "status")}
+            if (
+                phase.retry_condition
+                and evaluate(phase.retry_condition, ctx)
+                and iteration < phase.max_iterations
+            ):
+                continue
+            return PhaseResult(
+                name=phase.name, iterations=iteration, passed=passed, outputs=outputs
+            )
+        except (TypeError, ValueError, OSError, RuntimeError) as exc:
+            return PhaseResult(
+                name=phase.name,
+                iterations=iteration,
+                passed=False,
+                error=f"{phase.name}: {exc}",
+            )
+    raise ValueError("Expected at least one workflow iteration")
 
 
-def _noop_handoff(pack_name: str, phase_name: str, data: dict[str, object]) -> None:
-    """No-op pipeline_handoff stub used when handoff is not injected."""
+async def _execute_phase(
+    phase: SkillWorkflowPhase,
+    tool: Tool,
+    ctx: dict[str, object],
+    supplied: Inputs,
+    blocked: bool,
+) -> PhaseResult:
+    try:
+        if blocked or (phase.condition and not evaluate(phase.condition, ctx)):
+            return PhaseResult(
+                name=phase.name, iterations=0, passed=not blocked, skipped=True
+            )
+        kwargs = resolve_workflow_inputs(phase, ctx, supplied)
+        return await _attempt(tool, phase, ctx, kwargs)
+    except ValueError as exc:
+        return PhaseResult(name=phase.name, iterations=0, passed=False, error=str(exc))
 
 
-def _workflow_all_passed(
-    phase_results: list[PhaseResult], workflow_phases: list[SkillWorkflowPhase]
-) -> bool:
-    """Return True when the last required non-skipped phase passed."""
-    # AI: Final passed is determined by the last required phase that ran (not skipped).
-    # Earlier required phases may fail and trigger recovery phases; the last required
-    # phase reflects the codebase's final quality state.
-    required = [
-        pr
-        for pr, p in zip(phase_results, workflow_phases)
-        if p.required and not pr.skipped
-    ]
-    return required[-1].passed if required else True
+def _unavailable(reason: str) -> SkillWorkflowResult:
+    return SkillWorkflowResult(passed=False, iterations=0, phases=[], error=reason)
 
 
 def execute_sequential_workflow(
     manifest: SkillPackManifest,
     handoff_fn: Callable[[str, str, dict[str, object]], None] | None = None,
-    phase_inputs: dict[str, dict[str, object]] | None = None,
+    phase_inputs: Inputs | None = None,
 ) -> SkillWorkflowResult:
-    """Run a sequential skill workflow phase-by-phase and return a structured result.
+    """Bind the whole workflow before dispatch. Block downstream work on failure."""
+    return asyncio.run(_execute_workflow(manifest, handoff_fn, phase_inputs or {}))
 
-    # AI: handoff_fn is injected so unit tests can pass a no-op stub without
-    # touching the real pipeline_handoff MCP tool.
-    # phase_inputs maps phase name → initial kwargs for that phase (e.g. plan_title for create).
-    """
-    if manifest.workflow is None:
-        return SkillWorkflowResult(
-            passed=False,
-            iterations=0,
-            phases=[],
-            error=f"Skill pack '{manifest.name}' has no workflow block",
-        )
-    handoff = handoff_fn if handoff_fn is not None else _noop_handoff
-    pi: dict[str, dict[str, object]] = phase_inputs or {}
+
+async def _execute_workflow(
+    manifest: SkillPackManifest,
+    handoff_fn: Callable[[str, str, dict[str, object]], None] | None,
+    supplied: Inputs,
+) -> SkillWorkflowResult:
+    workflow = manifest.workflow
+    if workflow is None:
+        return _unavailable(f"Skill pack '{manifest.name}' has no workflow block")
+    try:
+        calls = bind_workflow(workflow, _get_tool_registry(), supplied)
+    except ValueError as exc:
+        return _unavailable(str(exc))
     ctx: dict[str, object] = {}
-    phase_results: list[PhaseResult] = []
-    total_iterations = 0
-    for phase in manifest.workflow.phases:
-        pr = _execute_one_phase(phase, ctx, handoff, manifest.name, pi)
-        phase_results.append(pr)
-        total_iterations += pr.iterations
+    results: list[PhaseResult] = []
+    error = None
+    for phase in workflow.phases:
+        result = await _execute_phase(
+            phase, calls[phase.name], ctx, supplied, error is not None
+        )
+        results.append(result)
+        if handoff_fn:
+            handoff_fn(manifest.name, phase.name, result.model_dump(mode="json"))
+        if not error and (result.error or (phase.required and not result.passed)):
+            error = result.error or f"{result.name} failed"
     return SkillWorkflowResult(
-        passed=_workflow_all_passed(phase_results, manifest.workflow.phases),
-        iterations=total_iterations,
-        phases=phase_results,
+        passed=error is None,
+        iterations=sum(result.iterations for result in results),
+        phases=results,
+        error=error,
     )
 
 
@@ -360,7 +281,7 @@ def _find_manifest(name: str) -> tuple[SkillPackManifest | None, list[str]]:
     return match, [m.name for m in manifests]
 
 
-def _skill_pack_execute_result(
+async def _skill_pack_execute_result(
     pack_name: str | None,
     phase_inputs: dict[str, dict[str, object]] | None = None,
 ) -> str:
@@ -380,16 +301,11 @@ def _skill_pack_execute_result(
             ),
             indent=2,
         )
-    if manifest.workflow is None:
-        return json.dumps(
-            error_response(error=f"Skill pack '{pack_name}' has no workflow block"),
-            indent=2,
-        )
-    wf_result = execute_sequential_workflow(manifest, phase_inputs=phase_inputs)
-    return json.dumps(
-        success_response(**wf_result.model_dump(mode="json")),
-        indent=2,
-    )
+    result = await _execute_workflow(manifest, None, phase_inputs or {})
+    data = result.model_dump(mode="json")
+    if not result.passed:
+        return json.dumps(error_response(**data), indent=2)
+    return json.dumps(success_response(**data), indent=2)
 
 
 def _do_load(pack_name: str) -> str:
@@ -421,50 +337,10 @@ async def skill_pack(
     limit: int = 5,
     phase_inputs: dict[str, dict[str, object]] | None = None,
 ) -> str:
-    """Discover skill packs for a task or load a pack by name.
+    """Discover packs by task, load guidance by name, or execute a bound workflow.
 
-    USE WHEN: For \"discover\" — agent wants to know which skill packs are
-    relevant for the current task. For \"load\" — agent wants full guidance
-    for a pack (tools, workflows, examples, troubleshooting).
-
-    EXAMPLES: skill_pack(operation=\"discover\", task_description=\"implement feature\"),
-    skill_pack(operation=\"load\", pack_name=\"core\").
-
-    RETURNS: For discover — JSON with status, count, and recommended packs.
-    For load — JSON with status and full manifest or error.
-
-    Args:
-        operation: \"discover\" or \"load\".
-        task_description: Required for discover. Natural language task to match
-            against pack keywords and descriptions.
-        pack_name: Required for load. Pack name (e.g. \"core\", \"quality\").
-            Case-insensitive.
-        limit: Max packs to return for discover (1–10, default 5).
-
-    Example (discover):
-        >>> await skill_pack(operation="discover", task_description="implement feature", limit=3)
-        {
-          "status": OperationStatus.SUCCESS.value,
-          "operation": "discover",
-          "count": 2,
-          "packs": [
-            {"name": "core", "relevance": 0.92, "description": "Core implementation workflows"},
-            {"name": "quality", "relevance": 0.75, "description": "Code quality and pre-commit"}
-          ]
-        }
-
-    Example (load):
-        >>> await skill_pack(operation="load", pack_name="core")
-        {
-          "status": OperationStatus.SUCCESS.value,
-          "operation": "load",
-          "pack_name": "core",
-          "manifest": {"tools": [...], "workflows": [...], "examples": [...]}
-        }
-
-    Example (error — unknown operation):
-        >>> await skill_pack(operation="other")
-        {"status": OperationStatus.ERROR.value, "error": "Unknown operation: 'other'. Use discover or load."}
+    Execution checks every phase before making calls. Unavailable tools,
+    operations, inputs and outputs produce an error with zero iterations.
     """
     op = (operation or "").strip().lower()
     if op == "discover":
@@ -472,7 +348,7 @@ async def skill_pack(
     if op == "load":
         return _skill_pack_load_result(pack_name)
     if op == "execute":
-        return _skill_pack_execute_result(pack_name, phase_inputs=phase_inputs)
+        return await _skill_pack_execute_result(pack_name, phase_inputs=phase_inputs)
     return json.dumps(
         error_response(
             error=f"Unknown operation: {operation!r}. Use discover, load, or execute.",

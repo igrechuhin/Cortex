@@ -144,17 +144,17 @@ class TestPythonAdapter:
             assert result["success"] is True
 
     def test_get_command_raises_when_tool_missing(self) -> None:
-        """_get_command raises FileNotFoundError when tool not in project or cwd venv."""
+        """get_command raises FileNotFoundError when tool not in project or cwd venv."""
         with tempfile.TemporaryDirectory() as tmpdir:
             with chdir(tmpdir):
                 adapter = PythonAdapter(tmpdir)
                 with pytest.raises(FileNotFoundError) as exc_info:
-                    adapter._get_command("ruff")  # type: ignore[attr-defined]
+                    _ = adapter.get_command("ruff")
                 assert "ruff not found" in str(exc_info.value)
                 assert "run from project root" in str(exc_info.value)
 
     def test_get_command_uses_cwd_venv_when_project_venv_missing(self) -> None:
-        """_get_command uses cwd/.venv/bin when project_root has no .venv (MCP fallback)."""
+        """get_command uses cwd/.venv/bin when project_root has no .venv (MCP fallback)."""
         cwd_venv_bin = get_venv_bin_path(Path.cwd())
         if not (cwd_venv_bin / "ruff").exists():
             pytest.skip(
@@ -166,7 +166,7 @@ class TestPythonAdapter:
         with tempfile.TemporaryDirectory() as tmpdir:
             project_root = Path(tmpdir)
             adapter = PythonAdapter(str(project_root))
-            path = adapter._get_command("ruff")  # type: ignore[attr-defined]
+            path = adapter.get_command("ruff")
             assert path == str(cwd_venv_bin / "ruff")
 
     @patch("cortex.services.framework_adapters.python_adapter.subprocess.run")
@@ -261,7 +261,7 @@ class TestPythonAdapter:
         monkeypatch.setenv("CORTEX_PYTEST_PARALLEL", "0")
         adapter = PythonAdapter(str(tmp_path))
         with (
-            patch.object(adapter, "_get_command", return_value="python3"),
+            patch.object(adapter, "get_command", return_value="python3"),
             patch.object(adapter, "_has_pytest_xdist", return_value=True),
             patch.object(adapter, "_execute_test_command") as execute,
         ):

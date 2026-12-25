@@ -14,10 +14,12 @@ from cortex.core.file_system import FileSystemManager
 from cortex.core.models import PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.core.plan_acceptance import acceptance_error
+from cortex.tools.plans.archive_links import relocated_markdown
 from cortex.tools.plans.completion_content import find_roadmap_bullet_line
 from cortex.tools.plans.completion_io import (
     remove_owned_exact_text,
     write_owned_exact_text,
+    write_owned_reference,
 )
 from cortex.tools.plans.completion_transaction_io import (
     hash_text,
@@ -31,6 +33,7 @@ from cortex.tools.plans.completion_transaction_io import (
 )
 from cortex.tools.plans.completion_transaction_models import (
     CancellationRequest,
+    CompletedArchiveRequest,
     CompletionFileKey,
     CompletionFileRecord,
     CompletionOperationRecord,
@@ -41,6 +44,7 @@ from cortex.tools.plans.completion_transaction_models import (
 )
 from cortex.tools.plans.completion_validation import require_linked_plan_completion
 from cortex.tools.plans.register_artifact_graph import replace_plan_frontmatter_status
+from cortex.tools.plans.register_helpers import find_live_plan_registration_line
 
 
 def _restore_archive(project_root: Path, record: CompletionOperationRecord) -> None:
@@ -91,9 +95,13 @@ async def _restore_files(
     manager: FileSystemManager,
     record: CompletionOperationRecord,
 ) -> None:
-    exact = uses_exact_transaction_bytes(record.request)
-    writer = write_owned_exact_text if exact else write_owned_text
+    conflicts: list[str] = []
     for item in reversed(record.files):
+        reference = item.key == CompletionFileKey.REFERENCE
+        exact = reference or uses_exact_transaction_bytes(record.request)
+        writer = write_owned_exact_text if exact else write_owned_text
+        if reference:
+            writer = write_owned_reference
         target = resolve_record_file(project_root, item)
         before = read_payload(operations_root, item.before_payload)
         if not item.before_exists:
@@ -104,8 +112,13 @@ async def _restore_files(
         if current_hash == item.before_hash:
             continue
         if current_hash != item.after_hash:
-            raise ValueError(f"Recovery conflict: unrelated edit detected in {target}")
+            # AI: One concurrent edit must not strand the other links or
+            # completion entries pointing at a destination we just rolled back.
+            conflicts.append(str(target))
+            continue
         await writer(manager, target, before, item.after_hash, True)
+    if conflicts:
+        raise ValueError(f"Recovery conflict: unrelated edit detected in {conflicts}")
 
 
 async def rollback_completion(
@@ -148,15 +161,14 @@ def completed_state_present(
         )
 
         return reversible_state_present(project_root, record, request)
-    if isinstance(request, CancellationRequest):
-        return _cancelled_state_present(project_root, record)
-    if not _completion_entries_present(project_root, request):
+    if isinstance(request, (CancellationRequest, CompletedArchiveRequest)):
+        return _archived_state_present(project_root, record)
+    resolved = resolve_archive_paths(project_root, record)
+    if not _completion_entries_present(project_root, request, resolved):
         return False
-    if record.archive_destination is None:
+    if resolved is None:
         _validate_roadmap_only_completion(project_root, operations_root, record)
         return True
-    resolved = resolve_archive_paths(project_root, record)
-    assert resolved is not None
     source, destination = resolved
     if not destination.is_file() or source.exists():
         return False
@@ -179,7 +191,9 @@ def _validate_roadmap_only_completion(
         require_linked_plan_completion(root, original, line)
 
 
-def _completion_entries_present(project_root: Path, request: CompletionRequest) -> bool:
+def _completion_entries_present(
+    project_root: Path, request: CompletionRequest, move: tuple[Path, Path] | None
+) -> bool:
     mem = get_cortex_path(project_root, CortexResourceType.MEMORY_BANK)
     roadmap = read_required_text(mem / MemoryBankFile.ROADMAP, mem)
     active = read_required_text(mem / MemoryBankFile.ACTIVE_CONTEXT, mem)
@@ -187,18 +201,28 @@ def _completion_entries_present(project_root: Path, request: CompletionRequest) 
         f"- ✅ **{request.plan_title}** - COMPLETE "
         f"({request.completion_date}) - {request.summary}"
     )
-    if find_roadmap_bullet_line(roadmap, request.plan_title) is not None or (
-        active_line not in active.splitlines()
-    ):
+    progress_line = f"- {request.progress_entry}"
+    if move:
+        active_line = relocated_markdown(
+            project_root, mem / MemoryBankFile.ACTIVE_CONTEXT, active_line, *move
+        )
+        progress_line = relocated_markdown(
+            project_root, mem / MemoryBankFile.PROGRESS, progress_line, *move
+        )
+        identity = move[0].relative_to(project_root).as_posix()
+        registered = find_live_plan_registration_line(roadmap, identity)
+    else:
+        registered = find_roadmap_bullet_line(roadmap, request.plan_title)
+    if registered is not None or active_line not in active.splitlines():
         return False
     if request.progress_entry:
         progress = read_required_text(mem / MemoryBankFile.PROGRESS, mem)
-        if f"- {request.progress_entry}" not in progress.splitlines():
+        if progress_line not in progress.splitlines():
             return False
     return True
 
 
-def _cancelled_state_present(root: Path, record: CompletionOperationRecord) -> bool:
+def _archived_state_present(root: Path, record: CompletionOperationRecord) -> bool:
     """Confirm the exact archived artifact and allow unrelated roadmap edits."""
     from cortex.tools.plans.cancellation_prepare import rewrite_cancelled_roadmap
 
@@ -210,6 +234,8 @@ def _cancelled_state_present(root: Path, record: CompletionOperationRecord) -> b
     plan = next(item for item in record.files if item.key == CompletionFileKey.PLAN)
     if hash_text(read_transaction_text(destination, True)) != plan.after_hash:
         return False
+    if isinstance(record.request, CompletedArchiveRequest):
+        return True
     memory = get_cortex_path(root, CortexResourceType.MEMORY_BANK)
     roadmap = memory / MemoryBankFile.ROADMAP
     before = read_required_text(roadmap, memory, exact=True)

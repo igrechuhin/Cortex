@@ -4,13 +4,11 @@ Handles moving completed plan files to appropriate archive subdirectories,
 and removing the completed task's roadmap entry.
 """
 
+import asyncio
 import re
-import shutil
 from pathlib import Path
 
 from cortex.core.constants import MemoryBankFile
-from cortex.core.exceptions import FileLockTimeoutError
-from cortex.core.file_system import FileSystemManager
 from cortex.core.models import PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.core.plan_acceptance import acceptance_error, uses_plan_acceptance
@@ -18,7 +16,21 @@ from cortex.core.plan_metadata import (
     has_cancelled_plan_status,
     read_plan_status_metadata,
 )
-from cortex.tools.plans.entries_content import extract_plan_path_from_bullet
+from cortex.tools.plans.archive_links import relocated_markdown
+from cortex.tools.plans.completion_transaction_io import (
+    read_required_text,
+    validate_contained_path,
+)
+from cortex.tools.plans.completion_transaction_models import (
+    CompletedArchiveRequest,
+    CompletionFileKey,
+    PreparedCompletionFile,
+    PreparedPlanArchive,
+)
+from cortex.tools.plans.entries_content import (
+    extract_plan_path_from_bullet,
+    remove_line_at,
+)
 from cortex.tools.plans.register_helpers import find_live_plan_registration_line
 
 CANCELLED_ARCHIVE_SUBDIR = "Cancelled"
@@ -62,113 +74,6 @@ def _roadmap_path(root: Path) -> Path:
     return memory / MemoryBankFile.ROADMAP
 
 
-def _remove_roadmap_entry(root: Path, plan_file_name: str) -> None:
-    """Remove the roadmap bullet for this plan file; best-effort, non-blocking."""
-    from cortex.tools.plans.corruption import fix_roadmap_content_if_needed
-
-    roadmap_path = _roadmap_path(root)
-    try:
-        content = roadmap_path.read_text(encoding="utf-8")
-        new_content = remove_roadmap_entry_for_plan(content, plan_file_name)
-        if new_content != content:
-            fixed = fix_roadmap_content_if_needed(new_content)
-            _ = roadmap_path.write_text(fixed, encoding="utf-8")
-    except OSError:
-        pass
-
-
-def archive_plan_file(root: Path, plan_file_name: str) -> tuple[str | None, str | None]:
-    """Move plan file to archive and remove its roadmap entry. Returns (archive_path, error)."""
-    if Path(plan_file_name).name != plan_file_name:
-        return (None, "plan_file_name must be a single filename (no path components)")
-    plans_dir = get_cortex_path(root, CortexResourceType.PLANS)
-    source = plans_dir / plan_file_name
-    if not source.exists():
-        return (None, f"Plan file not found: {plan_file_name}")
-    try:
-        content = source.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        return (None, f"Failed to read plan file: {exc}")
-    versioned = uses_plan_acceptance(content)
-    if versioned:
-        if not _canonical_done(content):
-            return (None, "Completion archive requires a recognized DONE status")
-        if error := acceptance_error(content, complete=True):
-            return (None, error)
-    return _archive_validated_plan(root, source, versioned)
-
-
-def _archive_validated_plan(
-    root: Path, source: Path, versioned: bool
-) -> tuple[str | None, str | None]:
-    plan_file_name = source.name
-    subdir = archive_subdir_for_plan(plan_file_name)
-    if subdir is None:
-        return (None, f"Cannot determine archive location for: {plan_file_name}")
-    plans_archive_root = get_cortex_path(root, CortexResourceType.PLANS_ARCHIVE)
-    archive_dir = plans_archive_root / subdir
-    dest = archive_dir / plan_file_name
-    try:
-        if versioned:
-            _archive_versioned_plan(root, source, dest)
-            return (str(dest), None)
-        else:
-            archive_dir.mkdir(parents=True, exist_ok=True)
-            _ = shutil.move(str(source), str(dest))
-    except (OSError, ValueError) as e:
-        return (None, f"Failed to move plan file: {e}")
-    if source.exists():
-        try:
-            _ = source.unlink()
-        except OSError:
-            pass
-    _remove_roadmap_entry(root, plan_file_name)
-    return (str(dest), None)
-
-
-def _versioned_roadmap_edit(root: Path, source: Path) -> tuple[bytes, bytes] | None:
-    from cortex.tools.plans.completion_transaction_io import validate_contained_path
-
-    roadmap = _roadmap_path(root)
-    validate_contained_path(roadmap, root)
-    if not roadmap.is_file():
-        return None
-    before = roadmap.read_bytes()
-    content = before.decode()
-    identity = source.relative_to(root).as_posix()
-    line = find_live_plan_registration_line(content, identity)
-    if line is None:
-        return None
-    lines = content.splitlines(keepends=True)
-    del lines[line - 1]
-    return before, "".join(lines).encode()
-
-
-def _archive_versioned_plan(root: Path, source: Path, destination: Path) -> None:
-    from cortex.tools.files.document_patch_operations import write_existing_document
-    from cortex.tools.files.guarded_mutation_evidence import GuardedMutationEvidence
-    from cortex.tools.plans.completion_transaction_io import validate_contained_path
-
-    validate_contained_path(source, root)
-    validate_contained_path(destination, root)
-    roadmap = _roadmap_path(root)
-    edit = _versioned_roadmap_edit(root, source)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.hardlink_to(source)
-    try:
-        source.unlink()
-        if edit is not None:
-            relative = roadmap.relative_to(root).as_posix()
-            write_existing_document(
-                root, relative, roadmap, *edit, GuardedMutationEvidence()
-            )
-    except (OSError, ValueError):
-        if not source.exists():
-            source.hardlink_to(destination)
-        destination.unlink()
-        raise
-
-
 def _canonical_done(content: str) -> bool:
     metadata = read_plan_status_metadata(content)
     return metadata.recognized and metadata.status == PlanStatus.DONE
@@ -182,37 +87,93 @@ def _archive_candidate(content: str) -> bool:
     return re.search(r"status:\s*[\"']?COMPLETE", content[:500], re.I) is not None
 
 
+def _prepare_roadmap(root: Path, move: PreparedPlanArchive, versioned: bool) -> None:
+    path = _roadmap_path(root)
+    before = read_required_text(path, root, exact=True)
+    identity = move.source.relative_to(root).as_posix()
+    line = find_live_plan_registration_line(before, identity)
+    after = remove_line_at(before, line) if line is not None else before
+    if line is None and not versioned:
+        after = remove_roadmap_entry_for_plan(before, move.source.name)
+    move.roadmap_line_removed = line
+    move.files.append(
+        PreparedCompletionFile(
+            key=CompletionFileKey.ROADMAP,
+            path=path,
+            before=before,
+            after=after,
+        )
+    )
+
+
+def prepare_completed_archive(
+    root: Path, request: CompletedArchiveRequest
+) -> PreparedPlanArchive:
+    """Recheck eligibility and prepare the same recoverable move as completion."""
+    from cortex.tools.plans.completion_transaction_prepare import plan_archive_paths
+
+    source, destination = plan_archive_paths(root, request)
+    assert source is not None and destination is not None
+    validate_contained_path(destination, root)
+    if destination.exists():
+        raise FileExistsError(f"Archive destination already exists: {destination}")
+    before = read_required_text(source, root, exact=True)
+    if not (_archive_candidate(before) or _canonical_done(before)):
+        raise ValueError("Completion archive requires a recognized DONE status")
+    if error := acceptance_error(before, complete=True):
+        raise ValueError(error)
+    after = relocated_markdown(root, source, before, source, destination)
+    if error := acceptance_error(after, complete=True):
+        raise ValueError(error)
+    plan = PreparedCompletionFile(
+        key=CompletionFileKey.PLAN, path=source, before=before, after=after
+    )
+    move = PreparedPlanArchive(
+        source=source, destination=destination, files=[plan], roadmap_line_removed=None
+    )
+    if request.has_roadmap != _roadmap_path(root).exists():
+        raise ValueError("Roadmap existence changed before archive")
+    if request.has_roadmap:
+        _prepare_roadmap(root, move, uses_plan_acceptance(before))
+    return move
+
+
+async def archive_completed_plan(
+    root: Path, name: str
+) -> tuple[str | None, str | None]:
+    """Archive one eligible file with conflict checks and recovery for every edit."""
+    from cortex.tools.plans.completion_transaction import run_completion_transaction
+    from cortex.tools.plans.completion_transaction_prepare import (
+        validate_plan_file_name,
+    )
+
+    try:
+        _ = validate_plan_file_name(name)
+    except ValueError as exc:
+        return None, str(exc)
+    request = CompletedArchiveRequest(
+        plan_file_name=name, has_roadmap=_roadmap_path(root).exists()
+    )
+    result = await run_completion_transaction(root, request)
+    return result.archive_path, result.error
+
+
+def archive_plan_file(root: Path, plan_file_name: str) -> tuple[str | None, str | None]:
+    """Synchronous entry point for an individual completed plan."""
+    return asyncio.run(archive_completed_plan(root, plan_file_name))
+
+
 async def archive_completed_plans(root: Path) -> tuple[list[str], list[str]]:
-    """Move eligible plans while serializing managed edits and reporting refusals."""
-    from cortex.tools.plans.completion_transaction_io import completion_lock
-
-    roadmap = _roadmap_path(root)
-    async with completion_lock(root) as (manager, _operations_root):
-        lock = roadmap.with_suffix(".md.lock")
-        await manager.acquire_lock(lock)
-        try:
-            return await _archive_completed_under_roadmap_lock(root, manager)
-        finally:
-            await manager.release_lock(lock)
-
-
-async def _archive_completed_under_roadmap_lock(
-    root: Path, manager: FileSystemManager
-) -> tuple[list[str], list[str]]:
+    """Archive each eligible plan, resolving later moves against earlier ones."""
     plans = get_cortex_path(root, CortexResourceType.PLANS)
     archived: list[str] = []
     errors: list[str] = []
     for path in sorted(plans.glob("*.md")):
-        lock = path.with_suffix(".md.lock")
         try:
-            await manager.acquire_lock(lock)
-            try:
-                if not _archive_candidate(path.read_text(encoding="utf-8")):
-                    continue
-                destination, error = archive_plan_file(root, path.name)
-            finally:
-                await manager.release_lock(lock)
-        except (OSError, UnicodeError, FileLockTimeoutError) as exc:
+            if not _archive_candidate(read_required_text(path, root)):
+                continue
+            destination, error = await archive_completed_plan(root, path.name)
+        except (OSError, ValueError) as exc:
             errors.append(f"{path.name}: {exc}")
             continue
         if error:

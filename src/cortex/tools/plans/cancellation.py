@@ -9,6 +9,7 @@ from cortex.core.context_logging import MCPContext
 from cortex.core.models import OperationStatus, PlanStatus
 from cortex.core.usage_context import get_or_resolve_project_root
 from cortex.tools.models_base import StrictBaseModel
+from cortex.tools.plans.archive_links import preview_references
 from cortex.tools.plans.cancellation_prepare import prepare_cancellation
 from cortex.tools.plans.completion_transaction import run_completion_transaction
 from cortex.tools.plans.completion_transaction_io import (
@@ -39,6 +40,7 @@ class CancelPlanResult(StrictBaseModel):
     operation_id: str | None = None
     roadmap_line_removed: int | None = None
     idempotent_replay: bool = False
+    reference_updates: list[str] | None = None
     recovery_required: bool = False
     error: str | None = None
 
@@ -70,6 +72,9 @@ def _preview(root: Path, request: CancellationRequest) -> CancelPlanResult:
         message="Plan cancellation preview.",
         project_root=str(root),
         dry_run=True,
+        reference_updates=preview_references(
+            root, prepared.source, prepared.destination, prepared.files
+        ),
         archive_path=str(prepared.destination),
         plan_status=PlanStatus.CANCELLED,
         before_sha256=request.expected_sha256,

@@ -14,6 +14,12 @@ from tests.tools.pipeline_handoff_test_support import (
     patch_pipeline_handoff_project_root,
 )
 
+_CODE_RESULT: dict[str, object] = {
+    "step_fully_complete": True,
+    "files_changed": ["main.py"],
+    "status": "passed",
+}
+
 
 def _pipeline_session_dir(tmp_path: Path) -> Path:
     return tmp_path / ".cortex" / ".session"
@@ -29,7 +35,7 @@ async def _seed_commit_phase_statuses() -> dict[str, str]:
         operation="write",
         pipeline="commit",
         phase="docs",
-        data={"status": "passed"},
+        data={"status": "passed", "docs_phase_passed": True},
     )
     _ = await pipeline_handoff(
         operation="write_task",
@@ -60,7 +66,10 @@ async def test_write_appends_event_before_result_file(
             operation="write",
             pipeline="implement",
             phase="code",
-            data={"status": "passed", "tests_added": 2},
+            data={
+                **_CODE_RESULT,
+                "tests_added": 2,
+            },
         )
     )
 
@@ -75,7 +84,7 @@ async def test_write_appends_event_before_result_file(
     entry = json.loads(lines[0])
     assert entry["phase"] == "code"
     assert entry["operation"] == "write"
-    assert entry["data_keys"] == ["status", "tests_added"]
+    assert entry["data_keys"] == sorted([*_CODE_RESULT, "tests_added"])
     assert entry["status"] == "completed"
     assert "timestamp" in entry
     assert result_file.exists()
@@ -97,7 +106,9 @@ async def test_read_log_returns_structured_entries(
         operation="write",
         pipeline="implement",
         phase="code",
-        data={"status": "passed"},
+        data={
+            **_CODE_RESULT,
+        },
     )
 
     log_result = json.loads(
@@ -164,7 +175,9 @@ async def test_session_start_detects_crash_recovery_candidate(
             operation="write",
             pipeline="implement",
             phase="code",
-            data={"status": "passed"},
+            data={
+                **_CODE_RESULT,
+            },
         )
     )
     result_file = Path(write_result["result_file"])
@@ -186,7 +199,9 @@ async def test_session_start_ignores_completed_pipeline(
         operation="write",
         pipeline="implement",
         phase="code",
-        data={"status": "passed"},
+        data={
+            **_CODE_RESULT,
+        },
     )
 
     from cortex.tools.session.pipeline_handoff_io import (
@@ -255,7 +270,7 @@ def test_extract_routing_keys_keeps_non_json_input_unchanged() -> None:
 
 
 @pytest.mark.asyncio
-async def test_write_accepts_non_object_payload_as_data_field(
+async def test_result_rejects_non_object_payload_before_publication(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     patch_pipeline_handoff_project_root(monkeypatch, tmp_path)
@@ -269,11 +284,9 @@ async def test_write_accepts_non_object_payload_as_data_field(
         )
     )
 
-    assert result["status"] == "ok"
-    result_file = Path(result["result_file"])
-    payload = json.loads(result_file.read_text(encoding="utf-8"))
-    assert payload["data"] == ["gap-a", "gap-b"]
-    assert payload["phase"] == "coverage"
+    assert result["status"] == "error"
+    assert "status" in result["error"]
+    assert not any(tmp_path.rglob("coverage-result.json"))
 
 
 @pytest.mark.asyncio

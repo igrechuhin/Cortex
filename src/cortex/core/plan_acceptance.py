@@ -170,7 +170,8 @@ def acceptance_criteria(content: str) -> list[AcceptanceCriterion]:
     return list(criteria.values())
 
 
-def _definitions_digest(criteria: list[AcceptanceCriterion]) -> str:
+def acceptance_definitions_digest(criteria: list[AcceptanceCriterion]) -> str:
+    """Hash the exact definition fields independently of status and evidence."""
     definitions = sorted(criterion.definition() for criterion in criteria)
     payload = json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(payload.encode()).hexdigest()
@@ -185,7 +186,7 @@ def _verified_definitions(content: str) -> list[AcceptanceCriterion]:
     baselines = read_frontmatter_fields(content, _BASELINE_FIELD)
     if baselines == [_BASELINE_PENDING]:
         raise ValueError("Register the plan to seal its acceptance definitions")
-    if baselines != [_definitions_digest(criteria)]:
+    if baselines != [acceptance_definitions_digest(criteria)]:
         raise ValueError("Acceptance definitions differ from the sealed baseline")
     return criteria
 
@@ -247,7 +248,7 @@ def seal_new_acceptance_definitions(content: str) -> str:
     except ValueError:
         return content
     return _set_acceptance_field(
-        content, _BASELINE_FIELD, _definitions_digest(criteria)
+        content, _BASELINE_FIELD, acceptance_definitions_digest(criteria)
     )
 
 
@@ -274,7 +275,9 @@ def add_acceptance_definitions(
     prepared = _remove_draft_criteria(content) if replace_draft else content
     updated = _insert_acceptance_definitions(prepared, rows)
     sealed = _set_acceptance_field(
-        updated, _BASELINE_FIELD, _definitions_digest(acceptance_criteria(updated))
+        updated,
+        _BASELINE_FIELD,
+        acceptance_definitions_digest(acceptance_criteria(updated)),
     )
     return _record_acceptance_revision(sealed, before, rows, reason)
 

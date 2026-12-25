@@ -13,6 +13,7 @@
     "update_memory_bank(operation=\"roadmap_remove\", entry_contains=\"unique substring\")"
   ],
   "troubleshooting_tips": [
+    "The create operation does not return plan_file_name or plan_title. Execution stops before the first call.",
     "Use update_memory_bank(operation=\"roadmap_remove\") with a unique substring to avoid removing the wrong bullet.",
     "When step references a plan file, prefer plan(operation=\"complete\") so the plan is archived automatically."
   ],

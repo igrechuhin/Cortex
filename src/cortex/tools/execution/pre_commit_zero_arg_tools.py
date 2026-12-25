@@ -303,14 +303,25 @@ _QUALITY_GATE_DEFAULTS: dict[str, object] = {
 }
 
 
+def quality_gate_inputs(
+    root: Path, defaults: dict[str, object], session_id: str | None = None
+) -> dict[str, object]:
+    """Read Commit or newer Fix options. Explicit IDs bypass owner discovery."""
+    cfg = read_pipeline_phase_config(root, "commit", "checks", defaults, session_id)
+    return prefer_newer_fix_checks(
+        root,
+        defaults,
+        cfg,
+        (*FIX_GATE_INTENTS, FIX_INPUTS_INTENT, FIX_IDLE_INTENT),
+        session_id,
+    )
+
+
 def _read_quality_gate_config(root: Path) -> tuple[int, float, bool, dict[str, object]]:
     """Read pipeline config and return (timeout, coverage_threshold, force_fresh, cfg)."""
     project_timeout = effective_test_timeout(root)
     defaults = {**_QUALITY_GATE_DEFAULTS, "test_timeout": project_timeout}
-    cfg = read_pipeline_phase_config(root, "commit", "checks", defaults)
-    cfg = prefer_newer_fix_checks(
-        root, defaults, cfg, (*FIX_GATE_INTENTS, FIX_INPUTS_INTENT, FIX_IDLE_INTENT)
-    )
+    cfg = quality_gate_inputs(root, defaults)
     return (
         as_int(cfg.get("test_timeout"), project_timeout),
         as_float(cfg.get("coverage_threshold"), 0.90),

@@ -25,7 +25,12 @@ from tests.tools.phase_result_test_support import (
 
 pytestmark = pytest.mark.asyncio
 pytest_plugins = ("tests.tools.phase_result_test_support",)
-DATA = {"status": "passed", "value": "computed"}
+DATA = {
+    "step_fully_complete": True,
+    "files_changed": ["main.py"],
+    "status": "passed",
+    "value": "computed",
+}
 
 
 async def test_verification_and_replay_never_mint_or_adopt_an_unbound_run(
@@ -117,7 +122,7 @@ async def test_replay_preserves_experience_and_failed_frontier_rules(
     status: str,
 ) -> None:
     monkeypatch.setenv("CORTEX_EXPERIENCE_RECORDING", "1")
-    data = {"status": status}
+    data = {"status": status, "step_fully_complete": True, "files_changed": ["main.py"]}
     _ = await call("mark_running")
     _ = await call("write", data)
     core = ExperienceStoreCore(experience_db_path(publication_root))

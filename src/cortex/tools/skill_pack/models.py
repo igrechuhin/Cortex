@@ -22,18 +22,15 @@ class SkillWorkflowPhase(BaseModel):
     )
     condition: str | None = Field(
         default=None,
-        description="Python expression; phase is skipped when evaluates to False",
+        description="Upstream predicate. False skips the phase and missing values are errors.",
     )
     retry_condition: str | None = Field(
         default=None,
-        description="Python expression; loop this phase when True (up to max_iterations)",
+        description="Retry predicate evaluated after each result up to max_iterations",
     )
     success_condition: str | None = Field(
         default=None,
-        description=(
-            "Python expression evaluated against tool result to determine passed; "
-            "defaults to status != 'error'"
-        ),
+        description=("Optional Boolean predicate applied to successful tool results"),
     )
     max_iterations: int = Field(
         default=1, ge=1, description="Maximum times this phase may execute (retry cap)"

@@ -12,6 +12,7 @@ from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.core.plan_acceptance import acceptance_error
 from cortex.core.plan_metadata import has_cancelled_plan_status
 from cortex.core.security import InputValidator
+from cortex.tools.plans.archive_links import prepare_references, relocated_markdown
 from cortex.tools.plans.completion_content import (
     append_progress_entry_content,
     create_section_and_append,
@@ -21,6 +22,7 @@ from cortex.tools.plans.completion_content import (
 from cortex.tools.plans.completion_transaction_io import (
     hash_text,
     operation_id,
+    payload_prefix,
     persist_payload,
     read_payload,
     read_required_text,
@@ -31,6 +33,7 @@ from cortex.tools.plans.completion_transaction_io import (
 )
 from cortex.tools.plans.completion_transaction_models import (
     CancellationRequest,
+    CompletedArchiveRequest,
     CompletionFileKey,
     CompletionFileRecord,
     CompletionOperationRecord,
@@ -43,6 +46,7 @@ from cortex.tools.plans.completion_transaction_models import (
 from cortex.tools.plans.completion_validation import require_linked_plan_completion
 from cortex.tools.plans.entries_content import extract_plan_path_from_bullet
 from cortex.tools.plans.register_artifact_graph import replace_plan_frontmatter_status
+from cortex.tools.plans.register_helpers import find_live_plan_registration_line
 
 
 def validate_plan_file_name(plan_file_name: str | None) -> str | None:
@@ -87,6 +91,12 @@ def _roadmap_line(root: Path, content: str, request: CompletionRequest) -> int:
         for index, line in enumerate(content.splitlines(), start=1)
         if re.match(r"^[\-–—]\s", line.strip()) and request.plan_title in line
     ]
+    if request.plan_file_name and len(candidates) > 1:
+        plans = get_cortex_path(root, CortexResourceType.PLANS)
+        identity = (plans / request.plan_file_name).relative_to(root).as_posix()
+        live = find_live_plan_registration_line(content, identity)
+        if live is not None:
+            candidates = [item for item in candidates if item[0] == live]
     if not candidates:
         raise ValueError(f"No roadmap bullet containing '{request.plan_title}'")
     if len(candidates) > 1:
@@ -149,13 +159,15 @@ def _persist_file_record(
     op_id: str,
     prepared: PreparedCompletionFile,
 ) -> CompletionFileRecord:
-    before_name = f"{op_id}.{prepared.key.value}.before.txt"
-    after_name = f"{op_id}.{prepared.key.value}.after.txt"
+    relative = prepared.path.relative_to(project_root).as_posix()
+    prefix = payload_prefix(op_id, prepared.key, relative)
+    before_name = f"{prefix}.before.txt"
+    after_name = f"{prefix}.after.txt"
     persist_payload(operations_root / before_name, prepared.before)
     persist_payload(operations_root / after_name, prepared.after)
     return CompletionFileRecord(
         key=prepared.key,
-        relative_path=prepared.path.relative_to(project_root).as_posix(),
+        relative_path=relative,
         before_exists=prepared.before_exists,
         before_hash=hash_text(prepared.before),
         after_hash=hash_text(prepared.after),
@@ -234,15 +246,15 @@ def _append_plan_record(
     if destination.exists():
         raise FileExistsError(f"Archive destination already exists: {destination}")
     plan_after = replace_plan_frontmatter_status(plan_before, PlanStatus.DONE)
+    plan_after = relocated_markdown(
+        project_root, source, plan_after, source, destination
+    )
+    if error := acceptance_error(plan_after, complete=True):
+        raise ValueError(error)
     if read_plan_status_from_content(plan_after) != PlanStatus.DONE:
         raise ValueError("Plan frontmatter cannot be normalized to DONE")
     files.append(
-        _prepared_file(
-            CompletionFileKey.PLAN,
-            source,
-            plan_before,
-            plan_after,
-        )
+        _prepared_file(CompletionFileKey.PLAN, source, plan_before, plan_after)
     )
     return source, destination
 
@@ -344,10 +356,15 @@ def _prepare_record_contents(project_root: Path, request: PlanArchiveRequest) ->
         source, destination = move.paths.source, move.paths.destination
         prepared_files = move.files
         line_numbers = (move.roadmap_line_removed, None, None)
-    elif isinstance(request, CancellationRequest):
+    elif isinstance(request, (CancellationRequest, CompletedArchiveRequest)):
         from cortex.tools.plans.cancellation_prepare import prepare_cancellation
+        from cortex.tools.plans.completion_archive import prepare_completed_archive
 
-        prepared = prepare_cancellation(project_root, request)
+        prepared = (
+            prepare_cancellation(project_root, request)
+            if isinstance(request, CancellationRequest)
+            else prepare_completed_archive(project_root, request)
+        )
         source, destination = prepared.source, prepared.destination
         prepared_files = prepared.files
         line_numbers = (prepared.roadmap_line_removed, None, None)
@@ -366,6 +383,8 @@ def prepare_record(
     """Prevalidate every input/read/destination and persist immutable payloads."""
     prepared = _prepare_record_contents(project_root, request)
     source, destination, prepared_files, line_numbers = prepared
+    if source and destination:
+        prepare_references(project_root, source, destination, prepared_files)
     op_id = operation_id(request)
     files = [
         _persist_file_record(project_root, operations_root, op_id, prepared)

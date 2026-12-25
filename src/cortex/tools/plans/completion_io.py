@@ -223,7 +223,7 @@ async def write_owned_exact_text(
     await manager.acquire_lock(lock)
     try:
         if expected_exists and path.suffix == ".json":
-            _replace_history(root, path, content, expected_hash)
+            _replace_existing(root, path, content, expected_hash)
         elif expected_exists:
             _replace_exact_text(root, path, content, expected_hash)
         else:
@@ -241,14 +241,15 @@ def _create_exact_text(root: Path, path: Path, content: str) -> None:
         path.hardlink_to(staged)
 
 
-def _replace_history(root: Path, path: Path, content: str, expected_hash: str) -> None:
+def _replace_existing(root: Path, path: Path, content: str, expected_hash: str) -> None:
     validate_contained_path(path, root)
     with TemporaryDirectory(dir=path.parent) as staging:
         staged = Path(staging) / path.name
         _ = staged.write_bytes(content.encode())
         staged.chmod(path.stat().st_mode)
+        validate_contained_path(path, root)
         if hash_text(path.read_bytes().decode()) != expected_hash:
-            raise ValueError(f"Archive history changed before write: {path}")
+            raise ValueError(f"Archive input changed before write: {path}")
         _ = staged.replace(path)
 
 
@@ -290,3 +291,33 @@ def _replace_exact_text(
         _wal_maybe(
             root, path, WalOperation.WRITE, True, before_text, content, True, None
         )
+
+
+async def write_owned_reference(
+    manager: FileSystemManager,
+    path: Path,
+    content: str,
+    expected_hash: str,
+    expected_exists: bool,
+) -> None:
+    """Replace only a prepared, existing Markdown referrer under its file lock."""
+    from cortex.tools.plans.archive_links import validate_reference_path
+
+    root = manager.project_root
+    lock = path.with_suffix(path.suffix + ".lock")
+    validate_contained_path(lock, root)
+    await manager.acquire_lock(lock)
+    try:
+        _ = validate_reference_path(root, path.relative_to(root).as_posix())
+        if not expected_exists or not path.is_file():
+            raise ValueError(f"Missing archive reference: {path}")
+        before = path.read_bytes().decode()
+        if hash_text(before) != expected_hash:
+            raise ValueError(f"Archive reference changed before write: {path}")
+        _replace_existing(root, path, content, expected_hash)
+        if path.is_relative_to(get_cortex_path(root, CortexResourceType.MEMORY_BANK)):
+            _wal_maybe(
+                root, path, WalOperation.WRITE, True, before, content, True, None
+            )
+    finally:
+        await manager.release_lock(lock)

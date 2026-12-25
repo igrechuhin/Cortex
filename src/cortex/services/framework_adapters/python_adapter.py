@@ -61,7 +61,7 @@ class PythonAdapter(FrameworkAdapter):
         self.venv_bin = get_venv_bin_path(self.project_root)
         self._xdist_available: bool = False
 
-    def _get_command(self, tool: str) -> str:
+    def get_command(self, tool: str) -> str:
         """Get full path to tool command. Never relies on PATH (MCP-safe)."""
         venv_tool = self.venv_bin / tool
         if venv_tool.exists():
@@ -147,7 +147,7 @@ class PythonAdapter(FrameworkAdapter):
     def _has_pytest_xdist(self) -> bool:
         """Return True if pytest-xdist is installed."""
         try:
-            python_exe = self._get_command("python")
+            python_exe = self.get_command("python")
             result = subprocess.run(
                 [
                     python_exe,
@@ -180,7 +180,7 @@ class PythonAdapter(FrameworkAdapter):
         test_filter: str | None = None,
     ) -> list[str]:
         """Build pytest command with options."""
-        python_exe = self._get_command("python")
+        python_exe = self.get_command("python")
         cmd = [
             python_exe,
             "-m",
@@ -214,7 +214,7 @@ class PythonAdapter(FrameworkAdapter):
         self, include_slow_tests: bool = False, test_filter: str | None = None
     ) -> int | None:
         """Run pytest --collect-only -q and return total test count."""
-        python_exe = self._get_command("python")
+        python_exe = self.get_command("python")
         collect_cmd = [
             python_exe,
             "-m",
@@ -462,9 +462,9 @@ class PythonAdapter(FrameworkAdapter):
         errors: list[str] = []
         output_parts: list[str] = []
 
-        run_black_formatting(self.project_root, self._get_command, errors, output_parts)
+        run_black_formatting(self.project_root, self.get_command, errors, output_parts)
         run_ruff_import_sorting(
-            self.project_root, self._get_command, errors, output_parts
+            self.project_root, self.get_command, errors, output_parts
         )
 
         return CheckResult(
@@ -487,7 +487,7 @@ class PythonAdapter(FrameworkAdapter):
                 parse_type_errors,
             )
         return type_check_pyright_only(
-            self.project_root, self._get_command, parse_type_errors
+            self.project_root, self.get_command, parse_type_errors
         )
 
     def lint_code(self) -> CheckResult:
@@ -496,4 +496,4 @@ class PythonAdapter(FrameworkAdapter):
 
     def _run_ruff_fix(self) -> CheckResult:
         """Run ruff with auto-fix, then verify no errors remain."""
-        return run_ruff_fix(self.project_root, self._get_command, parse_lint_errors)
+        return run_ruff_fix(self.project_root, self.get_command, parse_lint_errors)

@@ -64,7 +64,7 @@ async def test_write_sets_completed_status(
             operation="write",
             pipeline="commit",
             phase="checks",
-            data='{"status":"passed","coverage":0.94}',
+            data='{"preflight_passed": true, "status":"passed","coverage":0.94}',
         )
     )
     assert result["status"] == "ok"
@@ -88,7 +88,7 @@ async def test_status_query_returns_all_phases_including_pending(
         operation="write",
         pipeline="commit",
         phase="preflight",
-        data='{"status":"passed"}',
+        data='{"snapshot_ref": "refs/cortex/checkpoints/example", "status":"passed"}',
     )
     _ = await pipeline_handoff(
         operation="mark_running",
@@ -109,7 +109,7 @@ async def test_resume_simulation_skips_completed_phase(
         operation="write",
         pipeline="commit",
         phase="checks",
-        data='{"status":"passed","coverage":0.92}',
+        data='{"preflight_passed": true, "status":"passed","coverage":0.92}',
     )
     statuses = await _phase_statuses("commit")
     assert statuses["checks"] == "completed"
@@ -138,7 +138,7 @@ async def test_failed_phase_is_not_skipped_and_can_be_retried(
         operation="write",
         pipeline="fix",
         phase="quality",
-        data='{"status":"passed"}',
+        data='{"preflight_passed": true, "status":"passed"}',
     )
     statuses_after = await _phase_statuses("fix")
     assert statuses_after["quality"] == "completed"
@@ -177,7 +177,7 @@ async def test_completed_phase_not_flagged_as_incomplete(
         operation="write",
         pipeline="commit",
         phase="checks",
-        data='{"status":"passed"}',
+        data='{"preflight_passed": true, "status":"passed"}',
     )
     incomplete = detect_incomplete_state(pipeline_dir(tmp_path, "commit"))
     assert incomplete == []

@@ -15,6 +15,12 @@ from tests.tools.phase_result_test_support import (
     read_object,
 )
 
+_CODE_RESULT: dict[str, object] = {
+    "step_fully_complete": True,
+    "files_changed": ["main.py"],
+    "status": "passed",
+}
+
 pytestmark = pytest.mark.asyncio
 pytest_plugins = ("tests.tools.phase_result_test_support",)
 
@@ -24,6 +30,8 @@ async def test_lost_response_verification_and_replay_preserve_all_evidence(
 ) -> None:
     data = {
         "status": "passed",
+        "step_fully_complete": True,
+        "files_changed": ["main.py"],
         "nested": {"b": [False, None, 3], "a": "é"},
         "force_fresh": True,
         "test_timeout": 600,
@@ -48,17 +56,32 @@ async def test_lost_response_verification_and_replay_preserve_all_evidence(
 @pytest.mark.parametrize(
     "different",
     [
-        {"status": "passed", "value": 2},
-        {"status": "passed", "value": True},
-        {"status": "passed", "value": 1.0},
-        {"status": "passed", "value": [1]},
+        {
+            **_CODE_RESULT,
+            "value": 2,
+        },
+        {
+            **_CODE_RESULT,
+            "value": True,
+        },
+        {
+            **_CODE_RESULT,
+            "value": 1.0,
+        },
+        {
+            **_CODE_RESULT,
+            "value": [1],
+        },
     ],
 )
 async def test_same_keys_different_payload_cannot_replay_over_newer_result(
     publication_root: Path,
     different: dict[str, object],
 ) -> None:
-    original = {"status": "passed", "value": 1}
+    original = {
+        **_CODE_RESULT,
+        "value": 1,
+    }
     _ = await call("write", original)
     _ = await call("write_result", different)
     before = evidence_snapshot(publication_root)
@@ -82,25 +105,49 @@ async def test_config_is_part_of_exact_request_identity(
     publication_root: Path,
     config: dict[str, object],
 ) -> None:
-    original = {"status": "passed", "force_fresh": True, "test_timeout": 600}
+    original = {
+        **_CODE_RESULT,
+        "force_fresh": True,
+        "test_timeout": 600,
+    }
     _ = await call("write", original)
     before = evidence_snapshot(publication_root)
 
-    assert (await call("verify_result", {"status": "passed", **config}))[
-        "status"
-    ] == "conflicting"
-    assert (await call("replay_result", {"status": "passed", **config}))[
-        "status"
-    ] == "conflicting"
+    assert (
+        await call(
+            "verify_result",
+            {
+                **_CODE_RESULT,
+                **config,
+            },
+        )
+    )["status"] == "conflicting"
+    assert (
+        await call(
+            "replay_result",
+            {
+                **_CODE_RESULT,
+                **config,
+            },
+        )
+    )["status"] == "conflicting"
     assert evidence_snapshot(publication_root) == before
 
 
 async def test_other_phase_config_change_invalidates_exact_without_rewriting(
     publication_root: Path,
 ) -> None:
-    data = {"status": "passed", "force_fresh": True, "test_timeout": 600}
+    data = {
+        **_CODE_RESULT,
+        "force_fresh": True,
+        "test_timeout": 600,
+    }
     _ = await call("write", data)
-    _ = await call("write", {"status": "passed", "test_timeout": 300}, phase="review")
+    _ = await call(
+        "write",
+        {"review_outcome": "no_gaps", "status": "passed", "test_timeout": 300},
+        phase="review",
+    )
     before = evidence_snapshot(publication_root)
 
     assert (await call("verify_result", data))["status"] == "conflicting"
@@ -112,7 +159,10 @@ async def test_missing_replay_publishes_once_without_executing_work(
     publication_root: Path,
 ) -> None:
     _ = await call("init")
-    data = {"status": "passed", "value": "already computed"}
+    data = {
+        **_CODE_RESULT,
+        "value": "already computed",
+    }
     before = evidence_snapshot(publication_root)
     assert (await call("verify_result", data))["status"] == "missing"
     assert evidence_snapshot(publication_root) == before
@@ -139,14 +189,15 @@ async def test_missing_replay_publishes_once_without_executing_work(
         {"completed_at": "caller timestamp", "phase_status": "failed"},
     ],
 )
-async def test_canonicalization_preserves_supported_normal_payloads(
+async def test_untyped_results_cannot_publish_or_replay(
     publication_root: Path,
     data: object,
 ) -> None:
-    assert (await call("write", data))["status"] == "ok"
-    assert (await call("verify_result", data))["status"] == "exact"
+    _ = await call("init")
+    assert (await call("write", data))["status"] == "error"
+    assert (await call("verify_result", data))["status"] == "missing"
     before = evidence_snapshot(publication_root)
-    assert (await call("replay_result", data))["status"] == "exact"
+    assert (await call("replay_result", data))["status"] == "error"
     assert evidence_snapshot(publication_root) == before
 
 
@@ -159,10 +210,19 @@ async def test_embedded_routing_and_legacy_write_share_request_identity(
             "operation": "write",
             "pipeline": "implement",
             "phase": "code",
+            **_CODE_RESULT,
             "value": "same",
         },
     )
-    assert (await call("verify_result", {"value": "same"}))["status"] == "exact"
+    assert (
+        await call(
+            "verify_result",
+            {
+                **_CODE_RESULT,
+                "value": "same",
+            },
+        )
+    )["status"] == "exact"
     assert (await call("read"))["status"] == "not_found"
     assert "phases" in await call("read_state")
 
@@ -194,11 +254,18 @@ async def test_original_envelope_cannot_override_publication_operation(
         "operation": "write",
         "pipeline": "implement",
         "phase": "code",
+        **_CODE_RESULT,
         "value": "same",
     }
     _ = await call("write_result", envelope)
     if newer:
-        _ = await call("write", {"value": "newer"})
+        _ = await call(
+            "write",
+            {
+                **_CODE_RESULT,
+                "value": "newer",
+            },
+        )
     before = evidence_snapshot(publication_root)
     envelope["operation"] = embedded_operation
 
@@ -222,6 +289,7 @@ async def test_original_envelope_cannot_redirect_explicit_publication_target(
         "operation": "write",
         "pipeline": "implement",
         "phase": "code",
+        **_CODE_RESULT,
         "value": "same",
     }
     _ = await call("write_result", envelope)
@@ -230,4 +298,12 @@ async def test_original_envelope_cannot_redirect_explicit_publication_target(
 
     assert (await call(operation, envelope))["status"] == "conflicting"
     assert evidence_snapshot(publication_root) == before
-    assert (await call("verify_result", {"value": "same"}))["status"] == "exact"
+    assert (
+        await call(
+            "verify_result",
+            {
+                **_CODE_RESULT,
+                "value": "same",
+            },
+        )
+    )["status"] == "exact"

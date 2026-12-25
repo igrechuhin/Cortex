@@ -26,13 +26,15 @@ For new projects, use the **initialize** prompt to create the Memory Bank and `.
 
 ### Plan → do → commit
 
-This is the daily workflow:
+[Run the workflow demos](docs/guides/workflows.md#run-the-workflow-demos)
+to preview decisions, compare recovery options and check which tests Cortex
+would run. The examples use a temporary project and simulated agents.
 
 | Step | What happens |
 |------|--------------|
 | **Plan** | Create or refine plans in `.cortex/plans/` and register them in `roadmap.md`. |
-| **Do** | Apply the next PENDING roadmap step with tests and quality checks. |
-| **Commit** | Run the full pre-commit pipeline and push only healthy commits. |
+| **Do** | Apply the next eligible roadmap step with tests and quality checks. |
+| **Commit** | Verify the authorized scope and create a local commit. Publishing requires separate approval. |
 
 See [docs/prompts](docs/prompts/README.md) for setup/migration prompt details.
 
@@ -173,6 +175,12 @@ For local development, use these Make targets (after running `bash scripts/boots
 - **`make test`**: Run the default suite in parallel (`-n auto`), skip `@pytest.mark.slow`, no coverage (timeouts). Use `make check-ci-parity` for the full pytest+coverage command that matches CI.
 - **`make test-full`**: Run the full test suite (including slower tests) with a longer timeout.
 - **`make commit-check`**: Run the same checks as `make check` before using `/cortex/commit` for the full commit pipeline. With Cortex MCP connected, Phase A / Step 12 use the zero-arg tools documented in [docs/api/tools.md](docs/api/tools.md#commit-and-quality-pipeline-zero-arg-mcp-tools).
+
+For Swift Package Manager projects, the native quality gate runs the complete
+suite with `swift test --enable-code-coverage --no-parallel`. Test cases are
+scheduled serially; concurrent tasks and task groups inside each test remain
+concurrent. This native adapter invokes Swift directly, not the Synapse test
+script, and records the same arguments in its test transcript.
 
 ## Key Tools
 

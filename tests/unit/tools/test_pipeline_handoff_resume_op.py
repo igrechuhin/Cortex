@@ -42,7 +42,7 @@ async def test_resume_after_committed_phase_returns_plan(
         operation="write",
         pipeline="implement",
         phase="select",
-        data='{"status":"passed"}',
+        data='{"selected_step": "test task", "status":"passed"}',
     )
 
     # Act

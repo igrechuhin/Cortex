@@ -136,8 +136,8 @@ def testresolve_workflow_inputs_prior_phase_overrides_caller_value() -> None:
     assert kwargs["plan_file_name"] == "actual-file.md"
 
 
-def testresolve_workflow_inputs_malformed_src_key_ignored() -> None:
-    """A src_key without a dot separator is silently ignored."""
+def testresolve_workflow_inputs_malformed_src_key_refused() -> None:
+    """Malformed sources fail before the target can be called."""
     # Arrange
     phase = SkillWorkflowPhase(
         name="register",
@@ -146,11 +146,9 @@ def testresolve_workflow_inputs_malformed_src_key_ignored() -> None:
         outputs=["status"],
     )
 
-    # Act
-    kwargs = resolve_workflow_inputs(phase, {}, {})
-
-    # Assert — malformed key produces no entry
-    assert "plan_file_name" not in kwargs
+    # Act / Assert
+    with pytest.raises(ValueError, match="Malformed input"):
+        _ = resolve_workflow_inputs(phase, {}, {})
 
 
 # ---------------------------------------------------------------------------
@@ -211,8 +209,7 @@ def test_planning_workflow_complete_skipped_when_create_fails() -> None:
         if op == "create":
             return _CREATE_FAIL
         if op == "register":
-            # register is still attempted (no condition on it)
-            return _REGISTER_OK
+            pytest.fail("register must not run after failed create")
         if op == "complete":
             complete_calls.append(dict(kwargs))
             return _COMPLETE_OK
