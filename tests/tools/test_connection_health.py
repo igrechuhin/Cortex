@@ -92,7 +92,7 @@ class TestHealthCheck:
     async def test_health_check_value_error(self) -> None:
         """Test connection health check with ValueError."""
         # Arrange
-        error_message = "Invalid value"
+        error_message = "Invalid value: private-sentinel"
         test_exception = ValueError(error_message)
 
         with (
@@ -109,7 +109,8 @@ class TestHealthCheck:
 
             # Assert
             assert result["status"] == "error"
-            assert result["error"] == error_message
+            assert result["error"] == "Connection failed"
+            assert "private-sentinel" not in result_str
             assert result["error_type"] == "ValueError"
 
 

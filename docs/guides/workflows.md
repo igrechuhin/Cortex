@@ -76,6 +76,32 @@ calls in order, Preparation → Checks → Cleanup. The synthetic identifier
 
 ### Check readiness
 
+On a live connection, read [connection health](../api/tools.md#inspect-workflow-readiness)
+before you request `diagnose` or `contract`. For an initialized Python MCP
+session, this example checks the required operation without a workflow write.
+
+```python
+from cortex.workflow_client import WorkflowRequirements, require_runtime
+
+required = WorkflowRequirements(handoff=frozenset({"diagnose"}))
+runtime = await require_runtime(session, required)
+```
+
+To **start a run**, use the same session. This call checks the client’s
+phase contracts and required operations before it sends `init`.
+
+```python
+from cortex.workflow_client import start_workflow
+
+reply = await start_workflow(session, "implement", operations=frozenset({"diagnose"}))
+```
+
+Pass `build=` or `revision=` from a trusted release when you require a pin.
+A missing pin, missing capability or incompatible contract stops the call.
+If an older server omits `runtime` or reports an unknown operation, check the
+Cortex executable in this project's MCP configuration. Reconnect to a
+compatible build and repeat the check. Transport can still be healthy.
+
 Find the `quality adapter` entry in `findings`. The fixture supplies a
 `pyproject.toml` so the reported adapter should be Python. Check other
 requirements separately. Discovering an adapter does not prove that its

@@ -1,6 +1,12 @@
 <!-- memory_type: milestone -->
 # Progress Log
 
+## 2026-12-27
+
+- **Verify the running Cortex MCP build and workflow capabilities** - COMPLETE. The health resource and diagnostic expose the loaded package build and a versioned capability fingerprint. The Python workflow client and plan execution CLI check required operations, contracts and pins before writes. Legacy or incomplete evidence fails closed for the requested action. Full Cortex checks passed, with 91.76% overall coverage and 183 of 183 changed source statements covered. A fresh local stdio session verified compatible startup.
+- **Measure dependency-aware test selection without skipping final tests** - COMPLETE. Three historical change sets reached all 9,668 test IDs on the current arm64 checkout. Each fresh full run passed 9,664 tests with four unchanged conditional skips. The controls detected an omitted failure. Keep the current gate. See the [trial report](../analyses/analysis-cortex-dependency-selection-trial-2026-12-27.md).
+- **Check Cortex recovery across combined workflow failures** - COMPLETE. The [recovery study](../analyses/analysis-cortex-workflow-recovery-study-2026-12-27.md) compared 129 transitions in 44 states. It detected three injected faults and found no genuine difference within the bound. Keep the study optional.
+
 ## 2026-12-25
 
 - <!-- memory_type: status -->

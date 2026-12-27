@@ -201,11 +201,33 @@ The operations do not stage, commit, rewrite history, or transfer LFS objects.
 
 ### Inspect workflow readiness
 
-Use `pipeline_handoff(operation="diagnose")` without other arguments before
-starting a workflow. This passive query uses the server's current workspace
-and local tool visibility. It makes no client requests, starts no processes
-and writes no files. Keep using `cortex://health/connection` for transport
-health. Availability does not certify a passing quality gate.
+First read `cortex://health/connection` on the connection you will use.
+`health.healthy` describes transport. Servers with the same version and
+tool count can support different operations. Check these separate fields
+in `runtime` before a workflow writes data.
+
+- `build` identifies the Cortex Python package at startup. The server hashes
+  the source files in its own package. The project revision is independent.
+  `revision` gives the installed Git commit when its provenance is available.
+  Compare a required pin with the corresponding value from a trusted build.
+  A missing value cannot satisfy a pin.
+- `surface` lists the format `version`, visible `tools`, `handoff` and `plan`
+  operations, and contract digests under `phases` such as `implement/code`.
+  `fingerprint` covers this inventory. If the fingerprint differs, compare
+  only the operations and contracts your workflow requires. An unavailable
+  tool inventory gives a null fingerprint.
+
+If the server omits `runtime` or replies with an unknown operation, keep
+the transport result and treat compatibility as unknown. Stop the dependent
+action. Check the command and environment of the Cortex server configured
+for this project. Reconnect that client to a compatible build and read the
+resource again. The check does not update or restart a server.
+
+When `surface.handoff` includes `diagnose`, use
+`pipeline_handoff(operation="diagnose")` without other arguments. This passive
+query includes the same runtime evidence and inspects the current workspace.
+It makes no client requests, starts no processes and writes no files.
+Availability does not certify a passing quality gate.
 
 Read `text` for a compact summary. Each entry in `findings` contains
 `component`, `observed`, `expected`, `evidence`, `severity` and `remediation`.

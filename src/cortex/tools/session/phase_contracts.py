@@ -388,3 +388,11 @@ def phase_guidance(pipeline: str, phase: str) -> dict[str, object]:
         "running": PhaseStatus.RUNNING.value,
         "deferred": _deferred_outcomes(pipeline, phase),
     }
+
+
+# AI: fingerprint the models that validate publication, including shared checks.
+def contract_models(
+    pipeline: str, phase: str
+) -> tuple[type[BaseModel], type[BaseModel] | None, type[BaseModel]]:
+    """Expose the same result, task and shared validation models to clients."""
+    return _model(pipeline, phase), _TASK_MODELS.get((pipeline, phase)), _ChecksSummary

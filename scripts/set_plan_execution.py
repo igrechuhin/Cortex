@@ -13,6 +13,11 @@ from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult, Implementation, ListRootsResult, Root, TextContent
 from pydantic import BaseModel, ConfigDict, Field, FileUrl, ValidationError
 
+from cortex.workflow_client import WorkflowRequirements, require_runtime
+
+
+_REQUIREMENTS = WorkflowRequirements(plan=frozenset({"set_execution"}))
+
 
 class ExecutionResponse(BaseModel):
     """Validate the narrow wire contract without deriving authority from prose."""
@@ -128,6 +133,7 @@ async def call(args: argparse.Namespace) -> None:
             read_timeout_seconds=timedelta(seconds=120),
         ) as session:
             _ = await session.initialize()
+            _ = await require_runtime(session, _REQUIREMENTS)
             response = await session.call_tool(
                 "plan",
                 {

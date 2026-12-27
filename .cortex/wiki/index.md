@@ -69,3 +69,5 @@ Catalog of wiki pages. Add a row for each page as the wiki grows.
 | [Do Loop Post-Prompt Analysis 2026-10-25T13-49](analyses/analysis-do-loop-post-prompt-analysis-2026-10-25t13-49-2026-10-25.md) | analyses | Do Loop Post-Prompt Analysis — 2026-10-25T13-49 | canonical artifact reference |
 | [Blocked Spelling Verdict Commit Pipeline 2026-10-25T21-44](analyses/analysis-blocked-spelling-verdict-commit-pipeline-2026-10-25t21-44-2026-10-25.md) | analyses | Blocked Spelling Verdict Commit Pipeline — 2026-10-25T21-44 | canonical artifact reference |
 | [Changelog](concepts/changelog-md.md) | concepts | This file records release changes for Cortex. Versions follow semantic versioning. | [changelog-md.md](sources/changelog-md.md) |
+| [Cortex dependency selection trial](analyses/analysis-cortex-dependency-selection-trial-2026-12-27.md) | analyses | Decision | canonical artifact reference |
+| [Cortex workflow recovery study](analyses/analysis-cortex-workflow-recovery-study-2026-12-27.md) | analyses | Decision | canonical artifact reference |

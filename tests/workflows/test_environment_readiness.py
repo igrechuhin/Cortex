@@ -76,6 +76,9 @@ async def test_diagnostic_preserves_health_and_inventory(tmp_path: Path) -> None
     assert before.status == after.status and before.health and after.health
     assert before.health.model_fields_set == after.health.model_fields_set
     assert Readiness.model_validate_json(raw).findings
+    assert before.runtime and before.runtime == after.runtime
+    # BELIEF: the public diagnostic and resource describe the same process.
+    assert json.loads(raw)["runtime"] == before.runtime.model_dump(mode="json")
 
 
 async def test_non_object_package_keeps_the_runtime_fallback(tmp_path: Path) -> None:

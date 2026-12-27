@@ -14,6 +14,8 @@ from cortex.tools.models_base import (
     ToolResultStatus,
 )
 
+from .runtime_capabilities import RuntimeEvidence
+
 
 class ConnectionHealthResult(ToolResultBase):
     """Result of connection health check."""
@@ -27,6 +29,7 @@ class MCPHealthCheckResponse(StrictBaseModel):
 
     status: OperationStatus
     health: ConnectionHealth | None = None
+    runtime: RuntimeEvidence | None = None
     error: str | None = None
     error_type: str | None = None
 

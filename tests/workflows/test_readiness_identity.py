@@ -8,11 +8,31 @@ import pytest
 
 import cortex
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.discovery.published_inventory import published_tool_names
 from cortex.tools.session.readiness import Readiness, Severity
+from cortex.tools.session.readiness_capabilities import Capabilities
 from cortex.tools.session.readiness_identity import identities
 
 _REV = "abcde" * 8
 _OTHER = "0" * 40
+
+
+async def test_same_version_and_tool_inventory_can_hide_operation_drift() -> None:
+    current = await Capabilities.inspect()
+    # AI: In-process tests can hide protected tools outside an agent session.
+    current.tools = set(published_tool_names())
+    earlier = current.model_copy(deep=True)
+    earlier.handoff.difference_update(
+        {"diagnose", "contract", "timeline", "preview", "inspect", "rerun"}
+    )
+
+    observed = [Readiness(findings=c.findings()) for c in (current, earlier)]
+
+    assert current.tools == earlier.tools
+    assert {"diagnose", "contract"} <= current.handoff
+    assert observed[0].status is Severity.CONFIRMED
+    assert observed[1].status is Severity.BLOCKED
+    assert "missing contract" in observed[1].text
 
 
 def _index(root: Path, mode: int = 0o160000, flags: int = 0) -> Path:

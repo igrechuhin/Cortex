@@ -14,13 +14,20 @@ from .readiness import Readiness
 from .readiness_capabilities import Capabilities
 from .readiness_identity import identities
 from .readiness_quality import quality
+from .runtime_capabilities import RuntimeEvidence, runtime_evidence
 
 _MAX_RESPONSE_BYTES = 16384
 
 
+class _RuntimeReadiness(Readiness):
+    runtime: RuntimeEvidence
+
+
 def _report(root: Path, inventory: Capabilities) -> str:
     results = [*identities(root), *inventory.findings(), *quality(root)]
-    raw = Readiness(findings=results).model_dump_json()
+    raw = _RuntimeReadiness(
+        findings=results, runtime=runtime_evidence(inventory)
+    ).model_dump_json()
     if len(raw.encode()) > _MAX_RESPONSE_BYTES:
         raise ValueError("Diagnostic response too large")
     return raw
