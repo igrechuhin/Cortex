@@ -20,27 +20,27 @@ repos:
       - id: detect-secrets
         args: ["--baseline", ".secrets.baseline"]
 
-  - repo: https://github.com/psf/black
-    rev: 24.1.1
-    hooks:
-      - id: black
-        language_version: python3.13
-        args: ["--line-length=88"]
-
-  - repo: https://github.com/pycqa/isort
-    rev: 5.13.2
-    hooks:
-      - id: isort
-        args: ["--profile=black"]
-
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.1.15
-    hooks:
-      - id: ruff
-        args: ["--fix"]
-
   - repo: local
     hooks:
+      # Keep the same tools and order as make fix, using the project lock.
+      - id: black
+        name: Format Python
+        entry: uv run --locked black
+        language: system
+        types: [python]
+
+      - id: ruff-imports
+        name: Sort Python imports
+        entry: uv run --locked ruff check --select I --fix
+        language: system
+        types: [python]
+
+      - id: ruff
+        name: Fix Python lint issues
+        entry: uv run --locked ruff check --fix
+        language: system
+        types: [python]
+
       # Lint all markdown in repo (including .cortex/reviews/) so MD032 and
       # other rules are caught even when files are not staged. Matches commit
       # pipeline Step 12.5 (check_all_files).

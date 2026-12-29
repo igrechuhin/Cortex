@@ -5,7 +5,12 @@ This prompt template guides you through migrating a project from legacy structur
 ## Prerequisites
 
 - Cortex server installed and configured
-- Project with legacy structure detected (a leftover real `.cursor/memory-bank/` directory from a pre-removal Cortex version, root-level `memory-bank/`, or `.memory-bank/`)
+- Back up the project before migration. Requesting the prompt can install a
+  language-specific post-edit hook in `.claude/settings.json`.
+- Automatic detection looks for a real root-level `memory-bank/` or
+  `.memory-bank/` directory when the current Memory Bank is uninitialized.
+  For a standalone legacy `.cursor/memory-bank/` directory, review the
+  [migration instructions](../guides/migration.md) manually.
 - Git repository initialized (for version history preservation)
 
 ## Prompt

@@ -275,7 +275,7 @@ See [MCP disconnect runbook (commit pipeline)](guides/troubleshooting.md#mcp-dis
 
 Cortex can run with **SSE** or **Streamable HTTP** transport in addition to the default **stdio**. HTTP-based transports allow the server to handle multiple requests concurrently (e.g. ReadResource while a long CallTool runs), which avoids resource read timeouts and "unknown message ID" when clients use a URL to connect.
 
-- **When it helps**: Use HTTP/SSE or Streamable HTTP when you run Cortex as a long-lived server and connect from a client via URL instead of a shell command. Same tools and resources; only the transport and concurrency behavior change.
+- **When it helps**: Use HTTP/SSE or Streamable HTTP when you run Cortex as a long-lived server and connect from a client via URL instead of a shell command. Check [tool visibility](api/tools.md#overview) when switching transports. The bridge uses the HTTP server's client filters.
 - **Analysis and plan**: See [docs/mcp-transport-http-sse-analysis.md](mcp-transport-http-sse-analysis.md) for the design and [.cortex/plans/mcp-transport-http-sse-implementation.md](../.cortex/plans/archive/Transport/mcp-transport-http-sse-implementation.md) for the implementation plan.
 
 ### Stdio–Streamable HTTP bridge (one switch, concurrent requests)

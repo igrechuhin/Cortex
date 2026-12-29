@@ -7,6 +7,8 @@
 - **Unify the operator decision queue in Cortex** - COMPLETE. Unified five review sources behind a bounded project-authorized queue. Session, preview and graph now select independent work during waits and recognize READY entries. Full gate passed 10,078 tests with four skipped, 92.15% overall and 465 of 479 changed lines covered.
 - **Route managed Cortex updates through operator review** - COMPLETE. Managed updates now preserve the working package while a changed Synapse pin or host policy awaits independent review. Queue and status show the exact changes. Activation rechecks the package, authorization and responding MCP server. Full gate passed 10,119 tests with four skipped, 92.18% overall and at least 96% of changed lines covered.
 - <!-- memory_type: status -->
+- <!-- memory_type: milestone -->
+**Cortex onboarding and workflow review** - COMPLETE. Simplified README and setup guides, aligned the published prompt inventory and developer checks, fixed CLI help and bridge startup, and preserved unreadable ownership records. The regular suite passed 10,136 tests with four skips and 92.21% line coverage. Focused documentation checks passed after link repairs. Docker execution and remote installation remain unverified.
 **Isolate test workflows from installed plugin settings** - COMPLETE. Cleared inherited workflow settings in the shared test fixture so source tests use their temporary projects. Native plugin tests still set their own package. The full suite passed 10,119 tests with four skips and 92.18% coverage under a native launcher.
 
 ## 2026-12-28

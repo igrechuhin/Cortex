@@ -1,6 +1,6 @@
 # Markdown Formatting Guide
 
-This guide summarizes when to use **headings** vs **emphasis** in markdown to avoid MD036 and other lint violations. The authoritative rule is in Synapse: `.cortex/synapse/rules/markdown/markdown-formatting.mdc`. Use `get_synapse_rules(task_description="markdown formatting")` to load it during markdown work.
+This guide summarizes when to use **headings** vs **emphasis** in markdown to avoid MD036 and other lint violations. The authoritative rule is in Synapse: `.cortex/synapse/rules/markdown/markdown-formatting.mdc`. Read `cortex://rules` to load it during markdown work.
 
 ## Headings vs emphasis
 

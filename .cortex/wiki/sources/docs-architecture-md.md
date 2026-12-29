@@ -1,68 +1,32 @@
 # Architecture
 
-This document describes the high-level architecture of Cortex.
-
 ## Overview
 
-Cortex is structured as an MCP (Model Context Protocol) server that exposes **12 tools** and **6 static resources** on the live surface (plus setup prompts), while managing structured documentation (Memory Bank files). The system is built with a modular, layered architecture designed for:
-
-- **Extensibility**: Easy to add new phases and features
-- **Maintainability**: Each module has a single, well-defined responsibility
-- **Performance**: Async I/O throughout, with caching and lazy initialization
-- **Safety**: File locking, version history, and rollback capabilities
-- **Quality**: Comprehensive testing, logging, and error handling
+An MCP client connects to Cortex and supplies a project root. The server
+uses that root to find the project's Memory Bank, plans, and rules. The
+[public interface](api/tools.md#current-published-mcp-surface-canonical)
+separates resources from operations that can change the project.
 
 ## System Architecture
 
-```text
-┌─────────────────────────────────────────────────────────────┐
-│                         MCP Client                          │
-│      (Claude Desktop, Claude Code, other MCP clients)       │
-└────────────────────────┬────────────────────────────────────┘
-                         │ stdio (default) or Bridge → HTTP/SSE
-                         ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    MCP Server (FastMCP)                     │
-│           12 tools + 6 resources (published MCP surface)    │
-└────────────┬────────────────────────────────────────────────┘
-             │
-             ▼
-┌────────────────────────────────────────────────────────────┐
-│                    Manager Layer                           │
-│  ┌────────────────┐  ┌────────────────┐  ┌──────────────┐  │
-│  │  File System   │  │   Dependency   │  │   Version    │  │
-│  │    Manager     │  │      Graph     │  │   Manager    │  │
-│  └────────────────┘  └────────────────┘  └──────────────┘  │
-│  ┌────────────────┐  ┌────────────────┐  ┌──────────────┐  │
-│  │  Transclusion  │  │   Validation   │  │   Context    │  │
-│  │     Engine     │  │     Engine     │  │  Optimizer   │  │
-│  └────────────────┘  └────────────────┘  └──────────────┘  │
-│  ┌────────────────┐  ┌────────────────┐  ┌──────────────┐  │
-│  │   Learning     │  │  Refactoring   │  │   Shared     │  │
-│  │    Engine      │  │     Engine     │  │    Rules     │  │
-│  └────────────────┘  └────────────────┘  └──────────────┘  │
-└────────────┬───────────────────────────────────────────────┘
-             │
-             ▼
-┌─────────────────────────────────────────────────────────────┐
-│                     Storage Layer                           │
-│  ┌─────────────────────────────────────────────────────┐    │
-│  │           Markdown Files (Git-tracked)              │    │
-│  │  .cortex/memory-bank/                               │    │
-│  │  ├── projectBrief.md                                │    │
-│  │  ├── productContext.md                              │    │
-│  │  └── ... (7 core files)                             │    │
-│  └─────────────────────────────────────────────────────┘    │
-│  ┌─────────────────────────────────────────────────────┐    │
-│  │          Metadata and Cache (NOT Git-tracked)       │    │
-│  │  .cortex/index.json                                 │    │
-│  │  .cortex/history/                                   │    │
-│  │  .cortex/.cache/                                    │    │
-│  │  .cortex/config/learning.json                       │    │
-│  │  .cortex/approvals.json, rollbacks.json, etc.       │    │
-│  └─────────────────────────────────────────────────────┘    │
-└─────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    A["Editor or coding assistant"] -->|MCP| B["Cortex server"]
+    B --> C["Resources and setup prompts"]
+    B --> D["Tools"]
+    C --> E["Project managers"]
+    D --> E
+    D --> F["Workflow and quality checks"]
+    E --> G["Shared Markdown files and settings"]
+    F --> H["Local run history and results"]
+    F --> I["Project test and lint tools"]
 ```
+
+For example, `session()` returns an orientation brief. The assistant can
+read `cortex://context` for project history, inspect eligibility with a
+[preview](guides/workflows.md#preview-the-plan), and ask the team to
+resolve an outstanding decision. Other sessions see shared files once those
+changes reach their checkout. Local workflow history stays on the machine.
 
 ## Layered Architecture
 
@@ -77,39 +41,28 @@ Cortex is structured as an MCP (Model Context Protocol) server that exposes **12
 
 ### Bridge Transport (stdio vs HTTP/SSE)
 
-Cortex supports multiple MCP transports for different deployment scenarios.
+The HTTP server listens on `127.0.0.1` by default. A valid
+`CORTEX_MCP_TRANSPORT` overrides automatic selection. Setting only
+`CORTEX_MCP_PORT` selects Streamable HTTP.
 
-**Configuration**: Environment variables `CORTEX_MCP_TRANSPORT`, `CORTEX_MCP_PORT`, `CORTEX_MCP_HOST` (see `transport_config.py`). When `CORTEX_MCP_PORT` is set, default transport is SSE unless overridden.
+| Mode | How to select it | Default connection |
+| --- | --- | --- |
+| Standard I/O | Leave transport and port unset, or use `stdio` | stdin and stdout |
+| Streamable HTTP | `streamable-http` | `http://127.0.0.1:8080/mcp` |
+| Legacy Server-Sent Events | `sse` (deprecated) | `http://127.0.0.1:8080/sse` |
+| Stdio bridge | `uv run --extra server cortex-bridge` | stdio to `http://127.0.0.1:8000/mcp` |
 
-| Transport | Use case | Description |
-|-----------|----------|-------------|
-| **stdio** | Default, most IDE-integrated clients | JSON-RPC over stdin/stdout; one process per client session |
-| **sse** | HTTP server | Server-Sent Events at `/sse`; client connects to port |
-| **streamable-http** | Concurrent HTTP | Streamable HTTP transport; supports concurrent request handling |
-
-**Bridge mode**: When the client only supports stdio, the **Bridge** (`bridge.py`) runs Cortex as a subprocess with `streamable-http` and proxies between the client's stdio and Cortex's HTTP endpoint. This keeps a single on/off switch in the client while Cortex handles requests over HTTP. Requires `uv sync --extra server`. URL and port are controlled by `CORTEX_BRIDGE_URL` and `CORTEX_MCP_PORT`.
+The bridge starts its own HTTP child. `CORTEX_MCP_PORT` changes the child
+port and the default bridge URL. An explicit `CORTEX_BRIDGE_URL` overrides
+the connection URL. If you change the host or endpoint, make sure the URL
+matches the server. See [transport selection](../src/cortex/transport_config.py)
+and [bridge startup](../src/cortex/bridge.py).
 
 ### Layer 2: Tool Modules
 
 **Files**: `tools/` (many modules; see [API tools](api/tools.md))
 
-**Published MCP surface**: clients see **12 tools** and **6 static resources** — [Current published MCP surface](api/tools.md#current-published-mcp-surface-canonical). Inventory parity is enforced in CI (`docs/_generated/tool-inventory.json`, `cortex.discovery.published_inventory`).
-
-Implementation code remains grouped by historical phase and domain for maintainability (not a 1:1 map to MCP tool names):
-
-- **Phase 1** – Foundation: file operations, version, rollback, dependency, stats (split across `phase1_foundation_*`, `file_operations`, etc.)
-- **Phase 2** – Linking and transclusion
-- **Phase 3** – Validation and quality checks
-- **Phase 4** – Context optimization and rules
-- **Phase 5** – Analysis, refactoring, execution, evaluation (including evaluation dashboard helpers)
-- **Phase 8** – Structure management, validation, operations, docs
-- **Session and health** – `session_start_tools`, `connection_health`, `health_check_operations`, `compaction_operations`
-- **Pre-commit and quality** – `pre_commit_tools`, `markdown_operations`
-- **Plans and roadmap** – `plan_operations`, `plan_completion`, `roadmap_operations`
-- **Synapse** – `synapse_tools`, Synapse prompts registration
-- **Other** – `query_memory_bank_operations`, `query_usage_operations`, `cache_json_tools`, `script_capture_tools`, `sequential_thinking`, `task_locking`, and others
-
-Setup prompts and parameters are documented in `docs/api/tools.md` and `README.md` (see `<!-- cortex-published-inventory -->` marker). Naming rules: [naming conventions](architecture/naming-conventions.md).
+See [API Tools Reference](api/tools.md) for the current published MCP surface and [Module Documentation](api/modules.md) for the module catalog. Naming rules: [naming conventions](architecture/naming-conventions.md).
 
 ### Layer 3: Manager Initialization
 
@@ -142,140 +95,35 @@ Tool accesses managers["fs"] or managers["context_optimizer"]
   LazyManager: on first access → build real instance, replace in dict
 ```
 
-### Layer 4: Business Logic (20+ Modules)
+### Layer 4: Business Logic
 
-Each manager/service module has a single responsibility:
-
-#### Phase 1: Foundation (9 modules)
-
-- `file_system.py` - File I/O, locking, hashing
-- `metadata_index.py` - JSON index, corruption recovery
-- `token_counter.py` - tiktoken integration
-- `dependency_graph.py` - Dependency tracking
-- `graph_algorithms.py` - Graph algorithms (BFS, DFS, cycles)
-- `version_manager.py` - Snapshots, rollback
-- `migration.py` - Auto-migration
-- `file_watcher.py` - External change detection
-- `exceptions.py` - Custom exception hierarchy
-
-#### Phase 2: DRY Linking (3 modules)
-
-- `link_parser.py` - Parse links & transclusions
-- `transclusion_engine.py` - Resolve `{{include:}}`
-- `link_validator.py` - Validate link integrity
-
-#### Phase 3: Validation (4 modules)
-
-- `schema_validator.py` - File schema validation
-- `duplication_detector.py` - Find duplicate content
-- `quality_metrics.py` - Calculate quality scores
-- `validation_config.py` - User configuration
-
-#### Phase 4: Optimization (6 modules)
-
-- `relevance_scorer.py` - Score files by relevance
-- `context_optimizer.py` - Optimize context within budget
-- `optimization_strategies.py` - Strategy implementations
-- `progressive_loader.py` - Load context incrementally
-- `summarization_engine.py` - Summarize content
-- `optimization/config.py` - Configuration management
-
-#### Phase 4 Enhancement (2 modules)
-
-- `rules_manager.py` - Manage custom rules
-- `rules_indexer.py` - File scanning and indexing
-
-#### Phase 5: Self-Evolution (10 modules)
-
-- `pattern_analyzer.py` - Track usage patterns
-- `structure_analyzer.py` - Analyze organization
-- `insight_engine.py` - Generate AI insights
-- `refactoring_engine.py` - Generate suggestions
-- `consolidation_detector.py` - Detect duplicates
-- `split_recommender.py` - Recommend splits
-- `split_analyzer.py` - File structure analysis
-- `reorganization_planner.py` - Plan reorganization
-- `refactoring_executor.py` - Execute refactorings
-- `execution_validator.py` - Validate operations
-
-#### Phase 5 Execution & Learning (5 modules)
-
-- `approval_manager.py` - Manage user approvals
-- `rollback_manager.py` - Handle rollbacks
-- `learning_engine.py` - Learn from feedback
-- `learning_data_manager.py` - Data persistence
-- `adaptation_config.py` - Configuration
-
-#### Phase 6: Shared Rules (2 modules)
-
-- `shared_rules_manager.py` - Git submodule integration
-- `context_detector.py` - Intelligent context detection
-
-#### Phase 8: Project Structure (2 modules)
-
-- `structure_manager.py` - Structure lifecycle, migration, health
-- `template_manager.py` - Plan & rule templates, interactive setup
-
-#### Supporting Modules (4 modules)
-
-- `protocols.py` - Protocol definitions (PEP 544)
-- `logging_config.py` - Structured logging
-- `responses.py` - Standardized responses
-- `resources.py` - Template and guide exports
+Each manager/service module has a single responsibility, organized by historical phase. See [Module Documentation](api/modules.md) for the full module catalog.
 
 ### Layer 5: Storage
 
-#### Git-Tracked Files
+Share the core documents in `.cortex/memory-bank/`, plans in
+`.cortex/plans/`, and reviewed project settings in `.cortex/config/`.
+Git tracks the Synapse submodule reference when the project uses Synapse.
 
-- Markdown files in `.cortex/memory-bank/`
-- Rules in `.cortex/synapse/rules/` (or `.cortex/rules/`)
-- Plans in `.cortex/plans/`
-
-#### Not Git-Tracked
-
-- `.cortex/index.json` - Metadata JSON (includes usage analytics)
-- `.cortex/history/` - Version snapshots
-- `.cortex/.cache/` - Cache (summaries, markdown-lint, usage when writable)
-- `.cortex/config/learning.json` - Learning data
-- `.cortex/approvals.json` - Approval records
-- `.cortex/refactoring-history.json` - Execution history
-- `.cortex/rollbacks.json` - Rollback history
+Keep runtime state local. In this repository the
+[ignore rules](../.gitignore) cover the session directory, caches, version
+snapshots, experience store, machine context, and activity log.
 
 ### Synapse Integration Architecture
 
 **Synapse** is the shared rules-and-prompts repository integrated as a Git submodule under `.cortex/synapse/`. It provides prompts, rules, agents, and scripts used by the commit pipeline, do workflow, and quality gates.
 
-**Directory layout** (under `.cortex/synapse/`):
-
-- **prompts/** – Prompt templates (e.g. commit, do, analyze, plan); registered with the MCP server for the client IDE.
-- **rules/** – Rule files (`.mdc`): `general/`, `python/`, `markdown/`; loaded by the rules manager and `get_synapse_rules()`.
-- **agents/** – Synapse agents (e.g. plan-archiver, quality-checker, memory-bank-updater); referenced by orchestration prompts.
-- **scripts/** – Language-specific scripts (e.g. `python/check_formatting.py`, `run_tests.py`); used by the Phase A quality gate (`run_quality_gate`) and CI.
-
-**Rule loading**: The rules manager indexes `.mdc` files under the rules directory. Tools such as `rules(operation="get_relevant", task_description="...")` and `get_synapse_rules(task_description="...")` return relevant rules for a task. Paths are resolved via `get_structure_info()` (e.g. `structure_info.paths.rules`); the Synapse submodule is the canonical source for shared rules and prompts.
-
-**Submodule pattern**: Projects add Synapse via `git submodule add <url> .cortex/synapse/`. The initialize and setup_synapse prompts configure the submodule; `synapse(operation="sync")` (or equivalent) keeps it updated. Subagent prompt files are synced from `.cortex/synapse/claude-agents/` to `.claude/agents/` for Claude Code discovery.
+The rules manager indexes shared rules. Read `cortex://rules` for the
+current selection and `cortex://structure` for resolved paths. The
+[`setup_synapse` prompt](prompts/setup-synapse.md) guides installation.
+Set `CORTEX_SKIP_SYNAPSE_UPDATE=1` to skip the automatic startup update.
 
 ### Health Check and Monitoring Architecture
 
-Health checks are split between **connection health** (MCP server), **structure health** (Memory Bank layout), and the **health_check** module (prompt/rule analysis).
-
-**Connection health** (`tools/connection_health.py`, `core/mcp_stability.py`):
-
-- `check_mcp_connection_health()` – Reports MCP connection status, concurrent operations, semaphore usage, and a simple healthy/unhealthy flag. Used by the commit pipeline and clients to verify the server is responsive before long operations.
-
-**Structure health** (`structure/lifecycle/health.py`, `structure_manager.py`):
-
-- `StructureHealthChecker` – Validates directories, symlinks, config, and memory bank files; returns a score (0–100), grade (A–F), and status (healthy/good/fair/warning/critical). Used by `check_structure_health` and structure lifecycle tools.
-
-**Health check module** (`health_check/`):
-
-- **tool_analyzer.py** – Analyzes tool usage and dependencies.
-- **prompt_analyzer.py** – Scans `.cortex/synapse/prompts/` for overlap and duplication.
-- **rule_analyzer.py**, **quality_validator.py**, **report_generator.py** – Rule quality and report generation.
-- **similarity_engine.py**, **dependency_mapper.py** – Support analysis for prompts and rules.
-
-These components support session optimization, context-effectiveness analysis, and commit-pipeline preflight (e.g. checking MCP health before Step 12).
+- `cortex://health/connection` reports server and connection status.
+- `cortex://structure` reports project paths and layout.
+- `cortex://validation` reports documentation consistency.
+- `pipeline_handoff(operation="diagnose")` reports workflow readiness.
 
 ## Design Patterns
 
@@ -289,7 +137,7 @@ class FileSystemManager:
         self.project_root = project_root
 ```
 
-Managers are initialized in `managers/initialization.py` and stored in `ManagerContainer`.
+Managers are initialized in `managers/initialization.py` and stored in a `ManagersDict` (see `managers/types.py`); `get_managers()` caches it per project root via `core/manager_registry.py`.
 
 ### Protocol-Based Abstractions
 
@@ -320,20 +168,9 @@ async with aiofiles.open(file_path, "r") as f:
 Managers are only initialized when first requested:
 
 ```python
-async def get_managers(project_root: Path) -> ManagerContainer:
-    if project_root not in _managers:
-        _managers[project_root] = await _initialize_all_managers(project_root)
-    return _managers[project_root]
-```
-
-### Event-Driven File Watching
-
-Watchdog library monitors file changes:
-
-```python
-class FileWatcher:
-    def __init__(self, callback: Callable[[str, str], Awaitable[None]]):
-        self.callback = callback  # Called on file change
+async def get_managers(project_root: Path) -> ManagersDict:
+    registry = get_process_registry()
+    return ManagersDict.model_validate(await registry.get_managers(project_root))
 ```
 
 ### Caching
@@ -473,17 +310,22 @@ All tools return consistent JSON:
 
 ## Performance Considerations
 
-### Token Counting
+### Storage and retrieval limits
 
-- Lazy tiktoken initialization (10-30s first time)
-- Content-based caching (SHA-256 hash)
-- Cached after first use
+- Token counting uses tiktoken. A fallback estimate of one token per four
+  characters can underestimate code, non-English text, and emoji.
+- `extract_key_sections` keeps selected sections verbatim and reports
+  omissions. `compress_verbose` and `headers_only` can shorten individual
+  sections or omit code. Check original documents for exact constraints.
+- Historical reconstruction requires the reverse deltas for the requested
+  version. Compaction can remove those deltas.
+- BM25 scores depend on each query's candidate set. Compare results within
+  one query. The ranking uses text matching and summarization heuristics.
 
 ### File Operations
 
 - Atomic writes via temp files
 - File locking to prevent conflicts
-- Debounced file watching (300ms)
 
 ### Memory Management
 
@@ -495,7 +337,6 @@ All tools return consistent JSON:
 
 - Async I/O throughout
 - File locks for safe concurrent access
-- Event loop integration for watcher
 
 ## Security
 
@@ -525,55 +366,9 @@ async with self._acquire_lock(file_path):
     await self._write_file(file_path, content)
 ```
 
-## Testing Strategy
+## Testing, Deployment, and Roadmap
 
-### Unit Tests (1,554 tests)
-
-- One test file per module
-- AAA pattern (Arrange-Act-Assert)
-- Mock external dependencies
-- ~88% overall coverage
-
-### Integration Tests
-
-- Test cross-module workflows
-- Real file system operations
-- Async test support with pytest-asyncio
-
-### Fixtures
-
-- Shared fixtures in `conftest.py`
-- Sample Memory Bank files
-- Temporary directories
-
-## Deployment
-
-### Standalone Server
-
-```bash
-uv run cortex
-```
-
-### Integrated with MCP Client
-
-```json
-{
-  "mcpServers": {
-    "memory-bank": {
-      "command": "uvx",
-      "args": ["--from", "git+https://github.com/igrechuhin/cortex.git", "cortex"]
-    }
-  }
-}
-```
-
-## Future Architecture Improvements
-
-1. **SQLite Backend** - Replace JSON index with SQLite for better performance
-2. **Incremental Diffs** - Store diffs instead of full snapshots for version history
-3. **Distributed Caching** - Redis for multi-user scenarios
-4. **Background Workers** - Queue expensive operations (pattern analysis, refactoring)
-5. **Plugin System** - Support third-party extensions
+See [local checks](development/contributing.md#local-checks), [launch options](getting-started.md#other-launch-options), and the [project roadmap](../.cortex/memory-bank/roadmap.md).
 
 ## References
 

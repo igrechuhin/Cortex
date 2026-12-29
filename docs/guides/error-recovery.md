@@ -21,7 +21,7 @@ This guide provides solutions for common errors in Cortex.
 1. **Retry once** – Transient; second call often succeeds.
 2. **Reconnect MCP** – Cortex exits on disconnect; client restarts when needed.
 3. **Use fallbacks** – For commit pipeline, use documented shell fallbacks (Step 12.5, 12.6).
-4. **Full runbook** – [Troubleshooting: MCP error -32000](troubleshooting.md#issue-mcp-error-32000-connection-closed).
+4. **Full runbook** – [Troubleshooting: MCP error -32000](troubleshooting.md#issue-mcp-connection-closed).
 
 See [Failure Modes: MCP Connection Closed](failure-modes.md#8-mcp-connection-closed-during-tool-execution) for severity, impact, and prevention.
 

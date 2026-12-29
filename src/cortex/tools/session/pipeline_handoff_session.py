@@ -42,7 +42,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 
@@ -96,11 +96,8 @@ def _current_owner() -> _RunOwner:
 
 
 def _owner_alive(owner: _RunOwner) -> bool:
-    """True when the owner process is provably alive.
-
-    # AI: undecidable signals (foreign host, permission error) count as
-    # alive — adopting a live sibling's run is the bug this module prevents.
-    """
+    """Treat owners as live unless their process has exited."""
+    # AI: A remote host or permission error cannot rule out a live sibling.
     if owner.host != _HOST:
         return True
     try:
@@ -117,24 +114,33 @@ def _has_live_foreign_owner(entry: _RunEntry) -> bool:
     return any(_owner_alive(owner) and owner != me for owner in entry.owners)
 
 
-def _load_run_registry(project_root: Path) -> dict[str, _RunEntry]:
-    """Parse the ownership registry; malformed entries are skipped."""
+def _load_run_registry(
+    project_root: Path, *, for_update: bool = False
+) -> dict[str, _RunEntry]:
+    """Allow partial reads for discovery. Only update a fully readable registry."""
     registry: dict[str, _RunEntry] = {}
     try:
         raw: object = json.loads(
             _runs_registry_path(project_root).read_text(encoding="utf-8")
         )
-    except (OSError, json.JSONDecodeError):
+    except FileNotFoundError:
+        return registry
+    except (OSError, ValueError) as exc:
+        if for_update:
+            raise OSError("Cannot read pipeline ownership registry") from exc
         return registry
     if not isinstance(raw, dict):
+        if for_update:
+            raise OSError("Invalid pipeline ownership registry")
         return registry
     for run_id, value in cast(dict[str, object], raw).items():
-        if not run_id:
-            continue
         try:
+            if not run_id:
+                raise ValueError("Missing run id")
             registry[run_id] = _RunEntry.model_validate(value)
-        except ValidationError:
-            continue
+        except ValueError as exc:
+            if for_update:
+                raise OSError("Invalid pipeline ownership entry") from exc
     return registry
 
 
@@ -151,11 +157,8 @@ def _save_run_registry(project_root: Path, registry: dict[str, _RunEntry]) -> No
 def _prune_stale_entries(
     registry: dict[str, _RunEntry],
 ) -> dict[str, _RunEntry]:
-    """Drop dead-owned entries past the TTL.
-
-    # AI: entries with any live owner never expire — an idle-but-alive
-    # connection's run must not become adoptable by registry aging.
-    """
+    """Drop expired entries only after all owners exit."""
+    # AI: An idle connection can still own a run after the TTL.
     kept: dict[str, _RunEntry] = {}
     for run_id, entry in registry.items():
         try:
@@ -228,7 +231,9 @@ def _register_owned_id(project_root: Path, session_id: str) -> bool:
     for _attempt in (0, 1):
         try:
             with pipeline_claim_lock(_runs_registry_path(project_root)):
-                registry = _prune_stale_entries(_load_run_registry(project_root))
+                registry = _prune_stale_entries(
+                    _load_run_registry(project_root, for_update=True)
+                )
                 entry = registry.setdefault(session_id, _RunEntry())
                 if me not in entry.owners:
                     entry.owners.append(me)
@@ -299,15 +304,14 @@ def _mint_run_id(project_root: Path) -> str:
 def _claim_run_id(
     project_root: Path, candidate: str, *, suspended: bool = False
 ) -> str | None:
-    """Claim ``candidate`` under the strict registry lock, or None.
-
-    # AI: re-checked inside the claim lock; timeout fails CLOSED — unlocked,
-    # two fresh processes could adopt the same dead-owned run.
-    """
+    """Claim the candidate under the registry lock, or return None."""
+    # AI: Recheck under the lock so only one process adopts the abandoned run.
     me = _current_owner()
     try:
         with pipeline_claim_lock(_runs_registry_path(project_root)):
-            registry = _prune_stale_entries(_load_run_registry(project_root))
+            registry = _prune_stale_entries(
+                _load_run_registry(project_root, for_update=True)
+            )
             # AI: A verified decision checkpoint can outlive the dead-owner TTL.
             if suspended:
                 _ = registry.setdefault(candidate, _RunEntry())

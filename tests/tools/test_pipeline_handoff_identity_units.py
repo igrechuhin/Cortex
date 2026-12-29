@@ -180,6 +180,42 @@ def test_malformed_registry_payloads_parse_to_nothing(tmp_path: Path) -> None:
         assert live_sibling_owner_ids(tmp_path) == set()
 
 
+@pytest.mark.parametrize(
+    "payload", [b"invalid", b"\\xff", b"[]", b'{"": {}}', b'{"run":{"owners":42}}']
+)
+def test_registration_preserves_invalid_registry(
+    tmp_path: Path, payload: bytes
+) -> None:
+    # Arrange
+    marker = _registry_path(tmp_path)
+    marker.parent.mkdir(parents=True)
+    _ = marker.write_bytes(payload)
+
+    # Act
+    fresh = get_session_id(tmp_path)
+
+    # Assert
+    assert fresh and fresh != "run"
+    assert marker.read_bytes() == payload
+
+
+def test_failed_registry_read_preserves_sibling_ownership(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    marker = _registry_path(tmp_path)
+    _write_registry_payload(tmp_path, {"sibling": _entry([os.getpid()])})
+    before = marker.read_bytes()
+    monkeypatch.setattr(Path, "read_text", _raise_oserror)
+
+    # Act
+    fresh = get_session_id(tmp_path)
+
+    # Assert
+    assert fresh and fresh != "sibling"
+    assert marker.read_bytes() == before
+
+
 def test_invalid_registry_entry_is_skipped(tmp_path: Path) -> None:
     """A well-formed JSON dict that fails entry validation is skipped."""
     # Arrange: owners must be a list; a string fails _RunEntry validation.

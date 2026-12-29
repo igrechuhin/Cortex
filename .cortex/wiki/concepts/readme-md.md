@@ -1,17 +1,17 @@
 ---
-title: "Cortex - AI Memory & Context Management Server"
+title: "Cortex"
 category: concepts
 source_count: 1
-last_updated: "2026-12-25"
+last_updated: "2026-12-29"
 ---
 
-## Cortex - AI Memory & Context Management Server
+## Cortex
 
 Ingested source: [readme-md.md](../sources/readme-md.md)
 
 ## Summary
 
-Powered by [Enlighter](https://enlightby.ai) and [Hyperskill](https://hyperskill.org).
+Cortex gives AI coding assistants a shared project memory. It runs as a Model Context Protocol (MCP) server and keeps plans, decisions, and progress in Markdown files in your repository.
 
 ## Revision
 
@@ -19,3 +19,4 @@ Powered by [Enlighter](https://enlightby.ai) and [Hyperskill](https://hyperskill
 - 2026-07-24: Source content changed (prior snapshot archived as sources/readme-md-v3.md).
 - 2026-10-06: Source content changed (prior snapshot archived as sources/readme-md-v4.md).
 - 2026-12-25: Source content changed (prior snapshot archived as sources/readme-md-v5.md).
+- 2026-12-29: Source content changed (prior snapshot archived as sources/readme-md-v6.md).

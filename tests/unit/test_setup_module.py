@@ -57,6 +57,17 @@ def test_should_mount_setup_returns_false_when_fully_configured() -> None:
     assert should_mount_setup(config) is False
 
 
+def test_codegraph_setup_remains_available_after_initialization() -> None:
+    config = ProjectConfigStatus(
+        memory_bank_initialized=True,
+        structure_configured=True,
+        migration_needed=False,
+        tiktoken_cache_available=True,
+        codegraph_configured=False,
+    )
+    assert should_mount_setup(config) is True
+
+
 def test_should_mount_setup_calls_get_project_config_status_when_config_none() -> None:
     """When config is None, should_mount_setup calls get_project_config_status."""
     with patch(

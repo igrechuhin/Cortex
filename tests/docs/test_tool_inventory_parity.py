@@ -40,6 +40,22 @@ def test_readme_key_tools_lists_all_registered_tools() -> None:
         )
 
 
+def test_onboarding_examples_only_call_published_tools_and_resources() -> None:
+    # Arrange
+    inventory = json.loads(_GENERATED_JSON.read_text(encoding="utf-8"))
+    guides = [_README, _REPO_ROOT / "docs" / "getting-started.md"]
+    examples = "\n".join(path.read_text(encoding="utf-8") for path in guides)
+
+    # Act
+    calls = set(re.findall(r"`([a-z_]+)\(", examples))
+    resources = set(re.findall(r"`(cortex://[^`]+)`", examples))
+
+    # Assert
+    assert "session" in calls and "cortex://structure" in resources
+    assert calls <= set(inventory["tool_names"])
+    assert resources <= set(inventory["static_resources"])
+
+
 def _subsection_between(text: str, start_heading: str, end_heading: str) -> str:
     start = text.index(start_heading)
     end = text.index(end_heading, start + len(start_heading))

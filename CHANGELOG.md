@@ -26,6 +26,12 @@ pending; no release date or successful installation is claimed.
 
 ### Fixed
 
+- `cortex --help` prints usage and exits before starting a server or inspector.
+- The bridge connects to the configured child port and forwards diagnostics
+  without accumulating unread output in child pipes.
+- The published setup inventory includes `setup_codegraph`.
+- Pipeline claims preserve the ownership registry when it cannot be read or
+  contains malformed entries.
 - Swift Testing results are read from the runner summary line, so status words
   in test names no longer misclassify a successful run or block coverage.
 - Quality runs distinguish an owner's existing request from another session's

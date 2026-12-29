@@ -62,7 +62,7 @@ MCP-first operation is mandatory for normal work. In **constrained or broken MCP
 
 1. Confirm the Cortex server process can start: from repo root, `uv run cortex` (or your configured MCP command) and check client logs for a clean Initialize handshake.
 2. In the client, verify tools/resources appear (not "0 tools") and optionally fetch `cortex://health/connection` when resources work.
-3. If the failure is mid-session (e.g. `MCP error -32000: Connection closed`), retry once, then follow [MCP error -32000](docs/guides/troubleshooting.md#issue-mcp-error-32000-connection-closed) before declaring MCP unavailable.
+3. If the failure is mid-session (e.g. `MCP error -32000: Connection closed`), retry once, then follow [MCP error -32000](docs/guides/troubleshooting.md#issue-mcp-connection-closed) before declaring MCP unavailable.
 
 **Allowed in read-only fallback (audits only)**:
 
@@ -148,7 +148,7 @@ All phases run inline. Use zero-arg tools — do NOT use legacy pre-commit tools
 
 - **Phase A**: `run_quality_gate()` — runs all quality checks end-to-end
 - **Phase B**: `run_docs_gate()` — validates timestamps and sync
-- **Step 12**: `pipeline_handoff(write, checks, {"force_fresh": true})` then `run_quality_gate()` — final gate with cache clear and the project test timeout (or Cortex default)
+- **Step 12**: `pipeline_handoff(write_task, checks, {"force_fresh": true})` then `run_quality_gate()` — final gate with cache clear and the project test timeout (or Cortex default)
 - **Zero-errors policy**: Any check with errors blocks commit
 - **Doc-only when tooling unavailable**: See [Troubleshooting](docs/guides/troubleshooting.md#quality-gate-unavailable-in-environment).
 
@@ -200,7 +200,7 @@ All phases run inline. Use zero-arg tools — do NOT use legacy pre-commit tools
 - Archived plans must live under `.cortex/plans/archive` (not `.cortex/archived/plans`) so completed plans stay in the canonical archive tree. Step-mode planning may leave interim `draft-<slug>.md` files under `.cortex/plans/` (with a `CORTEX_STEP_PLAN_STATE` footer) until they are finalized to `<slug>.md`; remove session-only draft or scratch plan files after local MCP or planning-mode tests so `.cortex/plans/` does not accumulate throwaway artifacts. `.cursor/synapse` is a symlink to `.cortex/synapse`; Synapse prompts edited via either path refer to the same submodule files.
 - When editing `roadmap.md` pending bullets, avoid bare dotted Python filenames, backticked paths such as `pre_commit_foo`/`pre_commit_bar`, and the root Node manifest name written as one token; the roadmap file-reference scanner can treat those as real paths and fail `roadmap_sync`. When a bullet should point at a real plan file, end the line with `Plan: .cortex/plans/<file>.md` (session tooling parses this). `plan(operation="register")` only accepts `section` values `blockers`, `active_work`, `future`, or `pending`. Every non-archived plan under `.cortex/plans/` must be linked from `roadmap.md` or `roadmap_sync` reports it as an unlinked plan; the directory's own scaffolding (`README.md`, a `TEMPLATE*` file, `dependency-graph.md`, `index.md`) is exempt. `manage_file(operation="write", file_name="roadmap.md")` additionally enforces the memory-bank schema, which requires the sections `Future Enhancements` and `Pending plans (from .cortex/plans)` to be present — a restructured roadmap must keep those headings even when its own organising principle differs.
 - Synapse Python standards forbid `from typing import TYPE_CHECKING` and `if TYPE_CHECKING:` conditional imports; use normal imports (including under `tests/`) instead of that pattern.
-- Phase A `run_quality_gate()` can reuse cached fingerprints so typecheck output may not match the current working tree; if pyright errors look stale versus local `pyright`, write `{"force_fresh": true}` via `pipeline_handoff(write, checks, ...)` then call `run_quality_gate()` once before treating results as ground truth. The gate still runs pyright over configured roots including `tests/`, so unrelated `tests/` diagnostics can keep the quality target red even when `src/` is clean. Always-green `main` triage: treat new reds as caused by the current change first (including under `tests/`) until you confirm a flake, environment, or rare upstream drift—not as silent legacy debt on `main`.
+- Phase A `run_quality_gate()` can reuse cached fingerprints so typecheck output may not match the current working tree; if pyright errors look stale versus local `pyright`, write `{"force_fresh": true}` via `pipeline_handoff(write_task, checks, ...)` then call `run_quality_gate()` once before treating results as ground truth. The gate still runs pyright over configured roots including `tests/`, so unrelated `tests/` diagnostics can keep the quality target red even when `src/` is clean. Always-green `main` triage: treat new reds as caused by the current change first (including under `tests/`) until you confirm a flake, environment, or rare upstream drift—not as silent legacy debt on `main`.
 - The docs gate `roadmap_progress_consistency` check fails when `progress.md` contains any `PARTIAL` line but `roadmap.md` has no `PENDING` backlog bullet; keep at least one real `PENDING` item while unfinished work remains in progress, or resolve the PARTIAL entries. Roadmap backlog lines often use typographic dashes (em/en) before `PENDING`; matchers and validators must accept those characters, not only ASCII hyphens.
 - When resolving Cortex, Synapse, repo-root, or `.cortex/wiki/` paths in Python tools, use the shared path resolver (`cortex.core.path_resolver` and related helpers) instead of hardcoded filesystem strings. Keep session-goal marker files such as `session-goal.md` under `.cortex/.session/` rather than directly under `.cortex/`.
 - After changing validation or other Python modules the Cortex MCP server loads from the repo, restart the MCP server so `run_docs_gate` and in-process checks match the working tree; a long-running process can otherwise disagree with local `make check` results. If wiki auto-bootstrap is enabled but `.cortex/wiki` stays empty after restart, treat missing server-side wiki initialization as the first suspect before hand-creating files in a session.
@@ -218,7 +218,7 @@ If dependency download fails (network, proxy, or SSL), use the preflight and tri
 
 - Default transport is **stdio** (reads JSON-RPC from stdin, writes to stdout): `uv run cortex`
 - **Synapse submodule on startup**: From the detected project root, the server runs a best-effort, **non-fatal** `git pull --ff-only origin main` inside `.cortex/synapse` so Synapse matches remote `main` without non-fast-forward merges. If the submodule has local changes, they are **stashed** before the pull and **restored** afterward. It is **skipped** if the root is not a git checkout or if you set `CORTEX_SKIP_SYNAPSE_UPDATE=1`. Git errors or timeouts are logged and startup continues. If the submodule is missing or never initialized, run `git submodule update --init --recursive` from repo root first (same as CI/bootstrap scripts).
-- For HTTP/SSE testing: `CORTEX_MCP_TRANSPORT=sse uv run cortex` (starts on port 8000 by default)
+- For HTTP/SSE testing: `CORTEX_MCP_TRANSPORT=streamable-http uv run --extra server cortex` (direct HTTP defaults to 8080, the stdio bridge to 8000)
 - The server is self-contained with no database or external API dependencies; all state is filesystem-based (`.cortex/` directory)
 
 ### Development commands
@@ -231,12 +231,12 @@ If dependency download fails (network, proxy, or SSL), use the preflight and tri
 | Apply format / fixes | `make fix` (Black + Ruff import sort + Ruff `--fix` on `src/` and `tests/`) |
 | Type check | `uv run pyright src/ tests/` |
 | Tests (local, fast) | `make test` or `uv run python -m pytest tests/ -m "not slow" -n auto -q` |
-| All checks (non-mutating) | `make check` (note: Makefile uses `gtimeout` which may not exist on Linux; use commands above directly) |
+| All checks (non-mutating) | `make check` (requires `gtimeout` or `timeout`) |
 | CI parity (incl. pytest + coverage) | `make check-ci-parity` (requires `uv` on `PATH`; see README / troubleshooting) |
 
 ### Gotchas
 
 - `make check` is **non-mutating** (Black `--check`, Ruff lint, typecheck, fast tests). Use `make fix` to apply formatting and auto-fixable lint. `make check-ci-parity` runs more of the same steps as [.github/workflows/quality.yml](.github/workflows/quality.yml). Targets use `.venv/bin/` paths where noted and work cross-platform.
 - The git submodule `.cortex/synapse` must be initialized before running pre-commit hooks or scripts that reference `.cortex/synapse/scripts/python/`.
-- All tests pass. Prefer `make test` (parallel, excludes `slow`) or `make check-ci-parity` before merge; avoid serial `pytest tests/` on the full tree (~6.6k tests).
+- Prefer `make test` (parallel, excludes `slow`) or `make check-ci-parity` before merge.
 - `uv sync --extra dev` installs both the `[project.optional-dependencies] dev` extras (pytest, etc.) and the `[dependency-groups] dev` group (black, ruff, pyright, detect-secrets).

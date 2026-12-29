@@ -16,6 +16,7 @@ help:
 	@echo "  make check-ci-parity    - broader CI-equivalent checks via uv run (see README)"
 	@echo "  make commit-check       - same as make check before /cortex/commit"
 	@echo "  make dev                - run FastMCP inspector with hot reload"
+	@echo "  make bootstrap          - initialize Synapse and install development dependencies"
 	@echo "  make preflight          - probe UV_INDEX_URL or PyPI (scripts/preflight.sh)"
 
 bootstrap:

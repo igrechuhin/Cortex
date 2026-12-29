@@ -10,16 +10,20 @@ Tools return JSON responses with consistent error handling.
 
 **Project root:** Most tools do **not** accept a `project_root` parameter; each resolves the project root internally (via MCP roots when available, or current working directory). The optional exception is `compress_memory_bank(project_root=None)`, which accepts an explicit path when needed; omit it when using MCP roots.
 
-**Client visibility:** Write-sensitive tools such as `manage_file` use the negotiated
-MCP client name from the active request session. The existing trusted prefixes are
-`cortex`, `codex`, and `claude`; callers without an accepted identity do not see
-those tools. This client-name filter is not credential-based authentication.
+**Tool visibility** depends on transport and project configuration.
+Direct stdio runs in the local host's trust boundary. Use it only in a
+workspace where the client is allowed to run Cortex. With the locked FastMCP
+version, component checks apply on HTTP, including the bridge's HTTP backend.
+[Cortex's client filters](../../src/cortex/server.py) can hide tools such
+as `manage_file` based on the negotiated client name. A client name alone
+does not authenticate a user. Check `tools/list` on the actual connection.
 
 ### Output and progress ownership
 
 Only the MCP SDK transport writes protocol frames to stdout in server mode.
 `cortex.main` starts the server and `cortex.bridge` forwards SDK messages.
-Child process output stays in captured pipes. Python logging uses stderr.
+The bridge discards its HTTP child's stdout and inherits stderr for diagnostics.
+The standalone `cortex --help` command prints usage on stderr and exits.
 
 | Producer | Consumer and channel |
 | --- | --- |
@@ -38,13 +42,13 @@ and experience recording.
 
 ### Tools vs Resources (naming and when to use which)
 
-Cortex follows MCP semantics: **Resources** are GET-like (read-only, load data into context); **Tools** are POST-like (side effects, e.g. write, update, run).
+Use [static resources](#current-published-mcp-surface-canonical) for project
+context, rules, structure, validation, analysis, and connection health.
+For example, read `cortex://context` to load the current session's context.
 
-- **Tools** use imperative verb names: `manage_file`, `apply_refactoring`, `configure`, `fix_markdown_lint`. Do not use `get_*` for operations that mutate state.
-- **Resources** are identified by `cortex://` URIs (e.g. `cortex://memory-bank/stats`, `cortex://optimization/load-context/{task_description}`). Read-only operations are exposed as both a Tool (for backward compatibility) and a Resource.
-- **Prefer Resources for read-only operations** when your client supports MCP resources: use the `cortex://` URI to load data. Use Tools for any operation that writes or changes state.
-- **Prefer Resources (client guidance)**: For read-only operations (stats, load context, validate, rules, etc.), use the corresponding `cortex://` URI to load data into context. Resources avoid tool-call overhead and can be cached. Use tools when: (1) the operation has side effects, (2) you need parameters not expressible in the URI (e.g. `token_budget`, `strategy`), or (3) your client does not support resources. See [tools-to-resources-conversion-analysis](../architecture/tools-to-resources-conversion-analysis.md) for the full URI reference.
-- **No `get_*` Tool performs writes**; all current `get_*` tools are read-only and have a corresponding Resource. See [Naming conventions](../architecture/naming-conventions.md) and Phase 43 plan (`.cortex/plans/phase-43-reconsider-tools-registration.md`) for the full inventory and naming rules.
+Use tools for parameterized reads, writes, and workflow actions. For example,
+`manage_file(operation="read", file_name="projectBrief.md")` selects one
+document and `run_quality_gate()` starts or resumes project checks.
 
 ---
 
@@ -1045,7 +1049,12 @@ instructions. Full source text and decisions remain in their canonical stores.
 
 ### Prompts
 
-Setup prompts are defined in `src/cortex/setup/prompts.py` and `src/cortex/setup/prompts_always.py`. **`setup_synapse`** is always registered; **`initialize`**, **`migrate`**, and **`populate_tiktoken_cache`** mount only when their configuration gates apply (so clients never see all four at once). See [docs/prompts](../prompts/README.md).
+The [setup catalog](../prompts/README.md) contains five built-in names.
+`setup_synapse` is always available. The
+[registration logic](../../src/cortex/setup/lazy_prompt_registration.py)
+controls visibility of `initialize`, `migrate`, `populate_tiktoken_cache`,
+and `setup_codegraph`. The inventory's `max_exposed` counts registrations
+before filtering. Project-specific prompts are separate.
 
 Day-to-day agent workflows should follow [AGENTS.md](../../AGENTS.md) and the [Commit and quality pipeline (zero-arg MCP tools)](#commit-and-quality-pipeline-zero-arg-mcp-tools) section above.
 

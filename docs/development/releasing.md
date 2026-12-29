@@ -1,6 +1,10 @@
 # Release Process Guide
 
-This guide provides a comprehensive overview of the release process for Cortex, including version management, testing, packaging, publishing, and post-release verification.
+Use the [changelog](../../CHANGELOG.md) and
+[package metadata](../../pyproject.toml) to identify the release under review.
+The version numbers and distribution commands below are examples. Verify the
+target registry and package ownership before publishing. A GitHub release
+does not establish availability on PyPI.
 
 ## Table of Contents
 
@@ -80,8 +84,7 @@ Before creating a release, complete the following checklist:
 - [ ] All code formatted with Black
 
   ```bash
-  black .
-  isort .
+  make fix
   ```
 
 - [ ] No type hint violations
@@ -417,7 +420,7 @@ git push origin :refs/tags/v0.3.0
 ### Build Prerequisites
 
 - `uv` installed (see [CLAUDE.md](../../CLAUDE.md))
-- Python 3.10+ available
+- Python 3.13+ available
 - All dependencies in `pyproject.toml` correct
 
 ### Build Verification
@@ -1005,8 +1008,8 @@ echo "🔍 Running pre-release checks..."
 
 # Code quality
 echo "✓ Code formatting..."
-black . --check
-isort . --check
+make format-check
+make lint
 
 # Testing
 echo "✓ Running tests..."
@@ -1156,7 +1159,7 @@ Use this comprehensive checklist for every release:
 
 ### Phase 2: Code Quality
 
-- [ ] Format code: `black . && isort .`
+- [ ] Format code: `make fix`
 - [ ] Run type checking: `pyright src/`
 - [ ] Run full test suite: `pytest tests/ -v`
 - [ ] Check coverage: `pytest --cov=src --cov-fail-under=90`

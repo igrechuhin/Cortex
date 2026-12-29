@@ -1,310 +1,125 @@
-# Getting Started with Cortex
+# Getting started with Cortex
 
-This guide will help you install and start using Cortex.
+Use this guide to connect a coding assistant to **your project**. To run the
+scripted example in the Cortex repository, go straight to the
+[workflow demo](guides/workflows.md#run-the-workflow-demos).
 
-## Installation
+## Connect your client
 
-### Prerequisites
+1. Install [uv](https://docs.astral.sh/uv/) and Git. Cortex requires Python
+   3.13 or later. The package includes the `rumdl` Markdown checker.
+2. Open your project root in an MCP client. Merge the
+   [Cortex entry](../README.md#quick-start) into its project configuration.
+   Clients that use a different format need the same command and arguments.
+3. Reload the client and read `cortex://health/connection`. A response
+   confirms the MCP connection. Read `cortex://structure` and verify
+   `structure_info.paths.root` before proceeding. A project launched from
+   the wrong directory can pick up another Memory Bank.
 
-- Python 3.13 or later
-- `uv` package manager (recommended) or `pip`
-- `rumdl` Markdown linter/formatter installed into the Python environment (typically via `uv sync --extra dev`, which adds the `rumdl` CLI to `.venv/bin/rumdl`)
+The client can supply workspace roots through MCP. If it does not, launch
+Cortex with your project as the working directory. Check the location again
+when switching repositories.
 
-### Install via uv (Recommended)
+## Choose the right starting point
 
-```bash
-# Run from git repository (installs Python deps including rumdl when needed)
-uvx --from git+https://github.com/igrechuhin/cortex.git cortex
+| What is in the project? | What to do |
+| --- | --- |
+| No Memory Bank or Cortex structure | Review and request [initialize](prompts/initialize.md). |
+| A legacy `memory-bank/` or `.memory-bank/` directory | Back up the project and review [migrate](prompts/migrate.md). |
+| An existing `.cortex/memory-bank/` | Start a session and verify its contents. |
+| An incomplete setup | Inspect the reported paths and [troubleshoot](guides/troubleshooting.md#diagnostic-tools) before making changes. |
+
+Requesting `initialize` or `migrate` can immediately add a language-specific
+post-edit hook to `.claude/settings.json`. Review the proposed client settings,
+optional integrations, and any Git submodule changes. Keep credentials and
+private data out of shared Markdown files.
+
+## Start your first session
+
+Ask your assistant to do the following.
+
+> Call `session()`. Read `cortex://context` and `cortex://rules`. Summarize
+> the goal, the most recent completed work, and the next eligible task.
+> Show which files support your answer. Stop before editing.
+
+A newly initialized project may have no tasks yet. Ask the assistant to
+record a short project brief with `manage_file`, then use the
+[Plan workflow](guides/workflows.md#create-a-plan) to define a small task
+with acceptance criteria. Open a new chat and repeat the request to check
+that the assistant can recover the plan.
+
+| To check | Use |
+| --- | --- |
+| Current project and session | `session()` |
+| Contents of a core document | `manage_file(operation="read", file_name="projectBrief.md")` |
+| Documentation consistency | `cortex://validation` |
+| Workflow readiness | `pipeline_handoff(operation="diagnose")` |
+| Which task would run next | `pipeline_handoff(operation="preview", pipeline="implement")` |
+
+If the connection works and a tool is missing, check
+[tool visibility](api/tools.md#overview) for your transport and client. Slash commands depend on installed
+[client integrations](guides/plugins.md).
+
+## Stable MCP setup (recommended)
+
+The default server uses standard input and output (stdio). It waits for an
+MCP client, so an idle terminal after `uv run cortex` is normal. On disconnect
+the process exits. The client can start a new process for the next session.
+
+The first Git-based launch may exceed the client's startup timeout while uv
+downloads and builds dependencies. Warm the cache in a terminal from the
+same directory and environment as the client.
+
+```sh
+uvx --from git+https://github.com/igrechuhin/Cortex.git cortex --help
 ```
 
-### Install via pip
+The command prints usage and exits. It checks the executable, while the
+health resource checks an actual connection. If the client still reports
+zero tools, reload its MCP configuration and follow
+[connection troubleshooting](guides/troubleshooting.md#issue-mcp-reports-zero-tools).
 
-```bash
-# Clone the repository
-git clone https://github.com/igrechuhin/cortex.git
-cd cortex
+If your team uses dedicated uv directories, set both `UV_CACHE_DIR` and
+`UV_TOOL_DIR` to approved absolute paths in the server environment. Use the
+same pair for [plugin builds](guides/plugins.md#build) and startup hooks.
 
-# Install dependencies
-pip install -r requirements.txt
+## Other launch options
 
-# Run the server
-python -m cortex.main
+### Local source
+
+In a Cortex checkout, run `make bootstrap`. The repository's
+[.mcp.json](../.mcp.json) runs `uv run cortex` from that directory. To serve
+a different project with the same build, launch the absolute path to
+`.venv/bin/cortex` with the target project as its working directory.
+
+### HTTP and the stdio bridge
+
+From a Cortex checkout, run `uv run --extra server cortex-bridge` for a
+stdio client that needs an HTTP backend. The bridge starts a local child
+on port 8000 by default. Use `CORTEX_MCP_PORT` to change that port.
+Direct Streamable HTTP uses port 8080 unless configured otherwise. See
+[transport configuration](architecture.md#bridge-transport-stdio-vs-httpsse).
+
+### Docker
+
+Build the local image from the Cortex repository. Then run the second
+command from the project you want Cortex to manage.
+
+```sh
+docker build -t cortex-local .
 ```
 
-### Install as Development Environment
-
-```bash
-# Clone the repository
-git clone https://github.com/igrechuhin/cortex.git
-cd cortex
-
-# Install with development dependencies (Python 3.13.x), including rumdl
-bash scripts/bootstrap.sh
-
-# Run the server
-uv run cortex
+```sh
+docker run --rm -i --mount "type=bind,source=$PWD,target=/workspace" -w /workspace cortex-local
 ```
 
-### Pre-commit hooks (recommended for development)
-
-The project uses [pre-commit](https://pre-commit.com) for git hooks. When you **initialize** a project with Cortex (Initialize prompt), the setup can create a `.pre-commit-config.yaml` with a markdown lint hook and run `pre-commit install` for you. For this repo (or if you clone without running Initialize), after cloning and installing dependencies:
-
-```bash
-# Install pre-commit (if not already installed)
-pip install pre-commit
-# or: uv add --dev pre-commit
-
-# Install the git hooks (run once per clone)
-pre-commit install
-```
-
-When you run `git commit`, pre-commit will:
-
-- Run **markdown lint** on all `.md` and `.mdc` files using `rumdl` (`uv run rumdl check --fix .`). Fixable issues are auto-fixed and re-staged; the commit is blocked if unfixable errors remain.
-- Run other configured checks (formatting, file sizes, function lengths, type check, etc.).
-
-To run all hooks manually without committing: `pre-commit run --all-files`.
-
-## Configuration
-
-### MCP Client Configuration
-
-To use Cortex with Claude Desktop or other MCP clients, add it to your MCP configuration:
-
-**For Claude Desktop** (`claude_desktop_config.json`):
-
-```json
-{
-  "mcpServers": {
-    "memory-bank": {
-      "command": "uvx",
-      "args": ["--from", "git+https://github.com/igrechuhin/cortex.git", "cortex"]
-    }
-  }
-}
-```
-
-**For Claude Code / other MCP-aware clients** (`.mcp.json` in the project root):
-
-```json
-{
-  "mcpServers": {
-    "memory-bank": {
-      "command": "uvx",
-      "args": ["--from", "git+https://github.com/igrechuhin/cortex.git", "cortex"],
-      "transport": "stdio"
-    }
-  }
-}
-```
-
-**Stable MCP by default** — Cortex **exits** when the connection drops (e.g. client disconnect). The client starts a new process when it next needs MCP, so the next session gets a **fresh Initialize handshake with no user action** (no reload needed). Run `uvx cortex` (or `uv run cortex`) as usual. Optional: set `CORTEX_AUTO_RESTART=1` to respawn the server in-process under the same pipe (then you may need to reload MCP after a disconnect to restore tools).
-
-The same `.mcp.json` config as above (command `uvx`, args `["--from", "git+...", "cortex"]`) is enough.
-
-### Stable MCP setup (recommended)
-
-For the most stable MCP experience:
-
-1. **Default: exit on disconnect** — The process exits when the connection drops. The client starts a new process when it next needs MCP, so you get a fresh session and no "0 tools" state without reloading. No user action required.
-2. **Optional: use the bridge** for concurrent request handling (fewer timeouts when the client does many things at once). Set the MCP server command to the bridge instead of Cortex directly:
-   - **Command**: `uv run python -m cortex.bridge` (from a clone; requires `uv sync --extra server`).
-   - The bridge runs Cortex over HTTP and proxies stdio ↔ HTTP; one switch in your client config, same tools.
-3. **Faster markdown lint** (reduces chance of client timeout during long tools): from project root run `make bootstrap` so `fix_markdown_lint` uses the local `rumdl` binary from the Python virtualenv instead of relying on external tooling.
-4. **During long runs** (e.g. commit, pre-commit): avoid opening UI that triggers many MCP resource reads at once (e.g. MCP resources panel); prefer tool calls over `cortex://` resources.
-5. **Automatic recovery (no manual reload)** — If your MCP client supports an auto-refresh interval for its server list (e.g. 60–300 seconds), enable it so a disconnect or "0 tools" state clears itself on the next refresh without you toggling anything.
-6. **If you see "0 tools"** and your client has no auto-refresh: reload MCP manually or see [Troubleshooting: Found 0 tools](guides/troubleshooting.md#issue-mcp-0-tools).
-7. **Pre-warm `uvx` from Git (cold cache)** — The first run after a fresh install, a new machine, or `uv cache clean` can spend a long time on `Preparing packages…` while uv resolves `git+HEAD`, fetches PyPI wheels, and builds/installs Cortex into `~/.cache/uv` and `~/.local/share/uv/tools/`. Some clients abort MCP startup with **Request timed out** (`-32001`) if Initialize does not finish in time. Run the same entrypoint once in a terminal so the cache is hot before the IDE starts the server:
-
-   ```bash
-   uvx --from git+https://github.com/igrechuhin/Cortex.git cortex --help
-   ```
-
-   Then enable or reload the Cortex MCP server in the client. If the cache looks corrupted, see [uvx cold start / MCP Initialize timeout](guides/troubleshooting.md#issue-uvx-cold-start-mcp-timeout).
-
-Details and troubleshooting: [MCP disconnections and connection closed](guides/troubleshooting.md#issue-mcp-server-crashes-with-brokenresourceerror), [Found 0 tools](guides/troubleshooting.md#issue-mcp-0-tools), [uvx cold start](guides/troubleshooting.md#issue-uvx-cold-start-mcp-timeout).
-
-## Quick Start
-
-### 1. Initialize a Memory Bank
-
-Use the **initialize** prompt to create a new Memory Bank and `.cortex/` structure. In any AI assistant with Cortex MCP configured (e.g. Claude Code), invoke the initialize prompt. It creates:
-
-- `.cortex/memory-bank/` directory with core files
-- `.cortex/index.json` for metadata
-- All 7 core memory bank files (projectBrief.md, activeContext.md, progress.md, roadmap.md, and others)
-- `.mcp.json` MCP server configuration at the project root
-
-Project root is resolved by the server; you do not need to pass it.
-
-### 2. Set Up Project Structure (Optional)
-
-The **initialize** prompt also creates the full project structure:
-
-- `.cortex/memory-bank/` – Memory Bank files
-- `.cortex/synapse/` – Shared rules (or `.cortex/rules/local/` for project-specific rules)
-- `.cortex/plans/` – Planning system
-- `.cortex/config/` – Configuration
-
-Use `get_structure_info()` to inspect paths and layout.
-
-### 3. Write Your First Memory Bank File
-
-Create or edit `.cortex/memory-bank/projectBrief.md`:
-
-```markdown
-# Project Brief
-
-## Project Overview
-
-Brief description of your project.
-
-## Goals
-
-- Goal 1
-- Goal 2
-- Goal 3
-
-## Scope
-
-What's in scope and out of scope.
-```
-
-### 4. Validate Your Memory Bank
-
-Use the `validate` tool with different check types:
-
-```json
-{
-  "check_type": "schema"
-}
-```
-
-This checks required sections and file structure. Other useful check types:
-
-- `validate(check_type="schema")` – Required sections present, file structure
-- `validate(check_type="duplications")` – Detect duplicate content
-- `validate(check_type="quality")` – Quality score and health
-- `validate(check_type="roadmap_sync")` – Roadmap and plans consistency
-
-Project root is resolved by the server.
-
-### 5. Load Context
-
-Use the `load_context` tool to load relevant files for a task:
-
-```json
-{
-  "task_description": "Implement user authentication",
-  "token_budget": 10000
-}
-```
-
-This returns:
-
-- Selected files ranked by relevance
-- Token usage information
-- Optimization metadata
-
-Project root is resolved by the server; you can omit it.
-
-## Common Workflows
-
-### Adding New Content
-
-1. Write new markdown file in `.cortex/memory-bank/`
-2. Use transclusion to include shared content: `{{include:shared.md#section}}`
-3. Validate with `validate(check_type="schema")`
-4. Check quality with `validate(check_type="quality")`
-
-### Using DRY Linking
-
-Instead of duplicating content:
-
-```markdown
-# Before (Duplication)
-
-## Authentication
-
-Users authenticate via OAuth 2.0 using Google...
-
-## API Security
-
-Users authenticate via OAuth 2.0 using Google...
-```
-
-Use transclusion:
-
-```markdown
-# shared.md
-
-## Authentication
-
-Users authenticate via OAuth 2.0 using Google...
-
-## systemPatterns.md
-
-{{include:shared.md#Authentication}}
-
-## techContext.md
-
-{{include:shared.md#Authentication}}
-```
-
-### Migrating from Legacy Structure
-
-If you have existing Memory Bank files in a legacy layout (a leftover real `.cursor/memory-bank/` directory from a pre-removal Cortex version, root `memory-bank/`, or `.memory-bank/`), use the **migrate** prompt. It:
-
-- Detects legacy structure type
-- Creates backup
-- Migrates files to `.cortex/` structure
-- Updates links and validates
-
-### Setting Up Shared Rules
-
-To share rules across projects, use the **setup_synapse** prompt. It sets up:
-
-- Git submodule at `.cortex/synapse/`
-- Automatic rule synchronization
-- Context-aware rule loading
-
-## Next Steps
-
-- **[Configuration Guide](./guides/configuration.md)** - Learn about all configuration options
-- **[API Reference](./api/tools.md)** - Published surface: 11 MCP tools and 6 resources
-- **[Architecture](./architecture.md)** - Understand the system design
-- **[Troubleshooting](./guides/troubleshooting.md)** - Common issues and solutions
-
-## Tips
-
-1. **Start Small**: Begin with just `projectBrief.md` and `activeContext.md`
-2. **Use Templates**: Use the **initialize** prompt for guided setup
-3. **Validate Often**: Run `validate(check_type="schema")` after changes
-4. **Monitor Quality**: Track quality with `validate(check_type="quality")`
-5. **Use Transclusion**: Avoid duplication with `{{include:}}` syntax
-6. **Leverage Context Loading**: Use `load_context` for large projects
-
-## Common Commands
-
-```bash
-# Run server locally
-uv run cortex
-
-# Run tests
-pytest
-
-# Format code (for contributors)
-black .
-isort .
-
-# Check test coverage
-pytest --cov=src/cortex
-```
-
-## Support
-
-If you encounter issues:
-
-1. Check [Troubleshooting Guide](./guides/troubleshooting.md)
-2. Search [GitHub Issues](https://github.com/igrechuhin/cortex/issues)
-3. Create a new issue with detailed information
+For an MCP client, pass the absolute project path in the mount argument.
+The container can write to the mounted directory. Project-specific toolchains
+and host paths may require additional configuration.
+
+### Server directories
+
+The project also has [Smithery](https://smithery.ai/server/@igrechuhin/cortex)
+and [Glama](https://glama.ai/mcp/servers/@igrechuhin/cortex) listings.
+Review the [Smithery launcher](../smithery.yaml) and the workspace access
+your client provides before connecting.

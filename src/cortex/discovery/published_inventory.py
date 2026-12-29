@@ -7,10 +7,10 @@ single source of truth for MCP ``tools/list`` names (enforced by
 **Static resources:** :data:`PUBLISHED_STATIC_RESOURCE_URIS` must stay aligned
 with ``@mcp.resource(uri=...)`` registrations under ``src/cortex/tools/``.
 
-**Prompts:** Setup prompts are registered in ``cortex.setup.prompts`` and
-``cortex.setup.prompts_always``; at most one conditional block from
-``prompts.py`` is active per process, so clients never see all four at once.
-The ``max_exposed`` field is the count if every registration were mounted.
+**Prompts:** The built-in catalog includes the always-on Synapse setup
+prompt and the names gated by ``lazy_prompt_registration``. ``max_exposed``
+counts all registrations before visibility filters. Project prompts are
+separate.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ SETUP_PROMPTS_CONDITIONAL: Final[tuple[str, ...]] = (
     "initialize",
     "migrate",
     "populate_tiktoken_cache",
+    "setup_codegraph",
 )
 
 

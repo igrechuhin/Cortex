@@ -1,118 +1,37 @@
-# Initialize
+# Initialize a project
 
-This prompt template guides you through complete project initialization for new projects.
+Use `initialize` for a new project with no Memory Bank. If project memory
+already exists, check the [setup guide](../getting-started.md#choose-the-right-starting-point)
+before proceeding.
 
-## Prerequisites
+## Before you start
 
-- Cortex server installed and configured
-- Project directory exists
-- Git repository initialized (optional, for Synapse setup)
+Check `cortex://structure` in the connected client. Requesting this prompt
+can install a language-specific post-edit hook in `.claude/settings.json`.
+Review the [prompt source](../../src/cortex/setup/prompts.py) and decide
+which integrations your team wants.
 
-## Prompt
+## What the assistant sets up
 
-```text
-Please initialize Cortex in my project with complete setup.
-```
+1. Create `.cortex/memory-bank/`, `.cortex/plans/`, and `.cortex/config/`.
+2. Populate the seven core files, initialize metadata, and create initial snapshots.
+3. Merge the Cortex entry into `.mcp.json`. Review the suggested Serena and
+   CodeGraph entries, indexing commands, and permissions before enabling them.
+4. Optionally add [Synapse](setup-synapse.md) as a Git submodule for shared rules.
+5. Update `.gitignore` for session data, caches, history, and backups.
+   Review the post-edit checks and confirm existing settings are preserved.
 
-## What Happens
+## Verify the result
 
-The assistant will perform complete project initialization:
+| File in `.cortex/memory-bank/` | What to check |
+| --- | --- |
+| `projectBrief.md` | Goals and scope |
+| `productContext.md` | Users and problems the project addresses |
+| `systemPatterns.md` | Architecture and conventions |
+| `techContext.md` | Stack, constraints, and technical decisions |
+| `activeContext.md` | Completed work |
+| `progress.md` | Milestones and progress |
+| `roadmap.md` | Upcoming work and links to plans |
 
-### Step 1: Create .cortex/ directory structure
-
-- Creates `.cortex/` directory
-- Creates `.cortex/memory-bank/` directory
-- Creates `.cortex/plans/` directory
-- Creates `.cortex/config/` directory
-
-### Step 2: Initialize Memory Bank with 7 core files
-
-- Generates all 7 core files from templates:
-  - `projectBrief.md` - Foundation document
-  - `productContext.md` - Product context and requirements
-  - `activeContext.md` - Current active development context
-  - `systemPatterns.md` - System architecture patterns
-  - `techContext.md` - Technical context and decisions
-  - `progress.md` - Development progress tracking
-  - `roadmap.md` - Development roadmap and milestones
-- Initializes the metadata index at `.cortex/index.json`
-- Creates initial snapshots in `.cortex/history/`
-
-### Step 3: Setup MCP server configuration
-
-- Creates `.mcp.json` in the project root with the MCP server configuration
-  (for Claude Code CLI and other MCP-aware clients)
-
-### Step 4: Optionally setup Synapse (recommended)
-
-- Adds Synapse repository as Git submodule to `.cortex/synapse/`
-- Uses default URL: `https://github.com/igrechuhin/Synapse.git`
-- Or skip this step if you don't need shared rules/prompts
-
-### Step 5: Optional pre-commit hook for markdown lint
-
-- If the project has a Git repository (`.git` exists):
-  - **No existing pre-commit config**: Creates `.pre-commit-config.yaml` with a single hook that runs markdown lint on staged `.md`/`.mdc` files (`markdownlint-cli2 --fix`). Requires `markdownlint-cli2` (e.g. `npm install -g markdownlint-cli2`) and `pre-commit` (e.g. `pip install pre-commit`).
-  - **Existing pre-commit config**: Adds the same markdownlint hook to the config so commits run markdown lint on staged markdown files.
-  - Runs `pre-commit install` (or instructs the user to run it once) so the git hook is active.
-- If the project is not a Git repository, this step is skipped.
-
-## Expected Output
-
-### Successful Initialization
-
-```json
-{
-  "status": "success",
-  "message": "Cortex initialized successfully",
-  "directories_created": [
-    ".cortex",
-    ".cortex/memory-bank",
-    ".cortex/plans",
-    ".cortex/config"
-  ],
-  "files_created": 7,
-  "config_files": [".mcp.json"],
-  "synapse_setup": true,
-  "pre_commit_installed": true,
-  "total_tokens": 1234
-}
-```
-
-### Already Initialized
-
-```json
-{
-  "status": "already_initialized",
-  "message": "Project is already initialized",
-  "suggestion": "Use migrate prompt if you have legacy structure"
-}
-```
-
-## When This Prompt Appears
-
-This prompt is **conditionally registered** and only appears when:
-
-- Project is not initialized (`memory_bank_initialized = false`)
-- Project structure is not configured (`structure_configured = false`)
-
-If your project is already initialized, this prompt will not appear.
-
-## Migration Handling
-
-If an old format is detected during initialization (e.g., a leftover `.cursor/memory-bank/` directory from a pre-removal Cortex version, root `memory-bank/`, or `.memory-bank/`), the assistant will automatically migrate it to the current `.cortex/memory-bank/` format while preserving all content and version history.
-
-## Next Steps
-
-After initialization:
-
-1. **Review generated files** - Check that all 7 core files were created
-2. **Customize content** - Fill in project-specific details in each file
-3. **Setup Synapse** (if skipped) - Use `setup_synapse` prompt to add shared rules
-4. **Pre-commit** (if Step 5 ran) - Run `pre-commit install` if the assistant could not; markdown lint will then run on staged `.md`/`.mdc` files at commit time
-5. **Start using Memory Bank** - Begin using Memory Bank tools for validation and optimization
-
-## Related Prompts
-
-- **migrate** - Use this if you have a legacy structure that needs migration
-- **setup_synapse** - Use this to add Synapse after initialization or to override the default URL
+Read `cortex://validation`, inspect the generated changes, then
+[start your first session](../getting-started.md#start-your-first-session).

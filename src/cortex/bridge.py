@@ -37,6 +37,8 @@ from mcp.types import (
     RequestId,
 )
 
+from cortex.transport_config import get_port
+
 logging.basicConfig(
     level=logging.WARNING,
     format="%(name)s %(levelname)s %(message)s",
@@ -44,26 +46,22 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Default URL for Cortex streamable-http (must match port/host used by subprocess)
-DEFAULT_BRIDGE_URL = "http://127.0.0.1:8000/mcp"
+BRIDGE_PORT_DEFAULT = 8000
+DEFAULT_BRIDGE_URL = f"http://127.0.0.1:{BRIDGE_PORT_DEFAULT}/mcp"
 CORTEX_BRIDGE_URL_ENV = "CORTEX_BRIDGE_URL"
 CORTEX_BRIDGE_PORT_ENV = "CORTEX_MCP_PORT"
-BRIDGE_PORT_DEFAULT = 8000
 WAIT_TIMEOUT_SECONDS = 30
 WAIT_POLL_INTERVAL_SECONDS = 0.25
 
 
 def get_bridge_url() -> str:
-    return os.environ.get(CORTEX_BRIDGE_URL_ENV, "").strip() or DEFAULT_BRIDGE_URL
+    override = os.environ.get(CORTEX_BRIDGE_URL_ENV, "").strip()
+    return override or f"http://127.0.0.1:{get_bridge_port()}/mcp"
 
 
 def get_bridge_port() -> int:
-    raw = os.environ.get(CORTEX_BRIDGE_PORT_ENV, "").strip()
-    if not raw:
-        return BRIDGE_PORT_DEFAULT
-    try:
-        return int(raw, 10)
-    except ValueError:
-        return BRIDGE_PORT_DEFAULT
+    port = get_port()
+    return port if port is not None and 0 < port <= 65535 else BRIDGE_PORT_DEFAULT
 
 
 def cortex_repo_root() -> Path:
@@ -98,19 +96,20 @@ def _start_cortex_subprocess(port: int) -> subprocess.Popen[bytes]:
         env=env,
         cwd=cwd,
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        # AI: Keep stdout for MCP frames and let the host drain child diagnostics.
+        stdout=subprocess.DEVNULL,
+        stderr=None,
     )
 
 
 def read_subprocess_stderr(proc: subprocess.Popen[bytes]) -> str:
-    """Read and return stderr from subprocess; non-blocking."""
+    """Read captured diagnostics only after a child with piped stderr exits."""
     if proc.stderr is None:
         return ""
     try:
         proc.stderr.flush()
         return proc.stderr.read().decode("utf-8", errors="replace")
-    except Exception:
+    except (OSError, ValueError):
         return ""
 
 
@@ -120,7 +119,7 @@ def url_to_host_port(url: str) -> tuple[str, int]:
 
     parsed = urlparse(url)
     host = parsed.hostname or "127.0.0.1"
-    port = parsed.port if parsed.port is not None else 8000
+    port = parsed.port if parsed.port is not None else BRIDGE_PORT_DEFAULT
     return host, port
 
 
@@ -149,7 +148,7 @@ async def wait_for_url(url: str, proc: subprocess.Popen[bytes]) -> None:
             stderr = read_subprocess_stderr(proc)
             msg = (
                 f"Bridge: Cortex subprocess exited with {proc.returncode} before "
-                f"server was ready. stderr:\n{stderr or '(empty)'}"
+                f"server was ready. stderr:\n{stderr or 'see host logs'}"
             )
             raise RuntimeError(msg)
         try:

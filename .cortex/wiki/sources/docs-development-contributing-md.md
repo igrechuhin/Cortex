@@ -21,7 +21,9 @@ Welcome to the Cortex project! This guide will help you get started with contrib
 
 ### Prerequisites
 
-- Python 3.13+ (required for Python 3.13+ built-in features)
+- Python 3.13.x for the Make targets (Cortex itself requires Python 3.13+)
+- uv, Make, and either `timeout` or `gtimeout` for local test runs
+- Node.js for the workflow demos and JavaScript checks
 - Git
 - macOS, Linux, or Windows with WSL2
 
@@ -123,6 +125,22 @@ prose typos. Negative spelling fixtures use line-scoped cspell directives in
 their repository source, never dictionary entries or directives in generated
 misspelled source, so the real installed checker must still reject them.
 
+### Local checks
+
+| Command | Purpose |
+| --- | --- |
+| `make bootstrap` | Initialize missing Synapse scripts and install development dependencies |
+| `make check` | Check formatting, lint, types, and tests excluding slow cases |
+| `make fix` | Apply Black and Ruff fixes, including import sorting |
+| `make test` | Run the parallel suite without slow cases |
+| `make test-full` | Include slow tests |
+| `make check-ci-parity` | Add structural checks, Markdown lint, and coverage for the regular suite |
+| `make commit-check` | Run the same checks as `make check` |
+
+The [CI workflow](../../.github/workflows/quality.yml) also runs checks such
+as spelling and the public workflow smoke tests. See the
+[Makefile](../../Makefile) for the exact local commands.
+
 ### FastMCP hot-reload dev mode
 
 Use the FastMCP inspector dev workflow when iterating on MCP behavior:
@@ -144,7 +162,7 @@ If you have multiple Python versions installed:
 python --version
 
 # Use specific Python version with uv
-uv sync --python 3.13 --dev
+uv sync --python 3.13 --group dev --extra dev
 ```
 
 ### Configure IDE
@@ -178,13 +196,14 @@ Runtime dependencies are declared once, in `pyproject.toml` (`[project.dependenc
 cortex/
 ├── src/cortex/          # Main package source
 │   ├── __init__.py
-│   ├── __main__.py               # Entry point
-│   ├── main.py                   # Server initialization
+│   ├── main.py                   # cortex entry point
+│   ├── bridge.py                 # cortex-bridge entry point
 │   ├── server.py                 # MCP server
 │   ├── managers/                 # Manager modules
 │   ├── templates/                # Template generators
 │   ├── guides/                   # User guides
-│   └── [other modules].py        # Individual feature modules
+│   ├── tools/                    # MCP tools and resources
+│   └── setup/                    # Prompts and plugin support
 ├── tests/                        # Test suite
 │   ├── unit/                     # Unit tests
 │   ├── integration/              # Integration tests
@@ -473,7 +492,7 @@ def build_response(
 
 ### File and function size limits (logical lines)
 
-CI, pre-commit, and `make check` enforce **logical** line counts for Python under `src/`, not editor or `wc -l` **total** lines. A line counts toward the limit only when it is treated as code by the check scripts: **blank lines, full-line comments, and docstring lines are excluded**. Details: `.cortex/synapse/scripts/python/check_file_sizes.py` and `check_function_lengths.py`.
+CI, pre-commit, and `make check-ci-parity` enforce **logical** line counts for Python under `src/`, not editor or `wc -l` **total** lines. A line counts toward the limit only when it is treated as code by the check scripts: **blank lines, full-line comments, and docstring lines are excluded**. Details: `.cortex/synapse/scripts/python/check_file_sizes.py` and `check_function_lengths.py`.
 
 | Check | Limit | Source of truth |
 | ----- | ----- | ---------------- |

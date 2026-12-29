@@ -47,6 +47,6 @@ def test_mcp_unavailable_read_only_fallback_docs_wired() -> None:
 
     assert "### MCP unavailable: read-only audit fallback" in agents
     assert "docs/guides/troubleshooting.md#mcp-unavailable-read-only-audits" in agents
-    assert "{#mcp-unavailable-read-only-audits}" in troubleshooting
-    assert "MCP unavailable: read-only audits" in troubleshooting
+    # GitHub derives the link target from the entire heading.
+    assert "#### MCP unavailable: read-only audits" in troubleshooting.splitlines()
     assert "docs/guides/troubleshooting.md#mcp-unavailable-read-only-audits" in readme

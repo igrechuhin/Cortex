@@ -6,9 +6,10 @@
     "conditional": [
       "initialize",
       "migrate",
-      "populate_tiktoken_cache"
+      "populate_tiktoken_cache",
+      "setup_codegraph"
     ],
-    "max_exposed": 4
+    "max_exposed": 5
   },
   "resources_count": 6,
   "schema_version": 1,

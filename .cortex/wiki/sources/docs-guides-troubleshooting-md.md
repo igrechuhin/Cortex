@@ -11,7 +11,7 @@ This guide helps you diagnose and fix common issues with Cortex.
 **Symptoms**:
 
 ```bash
-$ uvx cortex
+$ uvx --version
 -bash: uvx: command not found
 ```
 
@@ -51,11 +51,11 @@ pyenv global 3.13.0
 
 #### Stable MCP setup (one-place checklist)
 
-For a **stable MCP connection**, see [Getting started: Stable MCP setup](../getting-started.md#stable-mcp-setup-recommended): Cortex exits on disconnect by default (client starts a new process when needed, so you get fresh Initialize with no user action), optional bridge, faster markdown lint, and usage tips. The sections below cover individual issues and causes.
+Check the [launch directory, client configuration, and first-run cache](../getting-started.md#stable-mcp-setup-recommended) before changing timeouts.
 
-#### Dependency and network verification {#dependency-and-network-verification}
+#### Dependency and network verification
 
-Use this when proxies or corporate filters block PyPI (or to separate **”the environment never finished installing”** from **”pytest failed”**).
+Use these checks to separate installation problems from test failures.
 
 **Requirements (check first)**:
 
@@ -66,7 +66,7 @@ Use this when proxies or corporate filters block PyPI (or to separate **”the e
 **Bootstrap (normal path)**:
 
 1. From the repository root: `uv sync --extra dev` (or `bash scripts/bootstrap.sh`). This creates/updates `.venv/` and installs dev tools including `rumdl`.
-2. Smoke-check imports: `uv run python -c “import cortex”` (optional but fast).
+2. Smoke-check imports: `uv run python -c "import cortex"` (optional but fast).
 3. Run tests when you care about correctness: `uv run pytest tests/ -q` (see [Development and Testing](#development-and-testing)).
 
 **Verification preflight** (before blaming tests):
@@ -97,7 +97,7 @@ Use this when proxies or corporate filters block PyPI (or to separate **”the e
 
 **Related**: [Quality gate unavailable in environment](#quality-gate-unavailable-in-environment), [Step 12.7 and sandboxed environments](#step-127-and-sandboxed-environments).
 
-#### MCP unavailable: read-only audits {#mcp-unavailable-read-only-audits}
+#### MCP unavailable: read-only audits
 
 Use this when the agent **cannot** rely on Cortex MCP for a full session (e.g. server not configured, Initialize never completes, persistent "0 tools", or connection closed on every tool call after one retry). Goal: stay **auditable** and **safe** — review code and docs without pretending Memory Bank or quality gates ran.
 
@@ -107,8 +107,8 @@ Use this when the agent **cannot** rely on Cortex MCP for a full session (e.g. s
 
 1. **Client configuration** — Confirm MCP config points at the right command (e.g. `uv run cortex` from repo root or `uvx` from published package). Paths: project `.mcp.json` (Claude Code and other MCP-aware clients); Claude Desktop `claude_desktop_config.json`. See [MCP server not found by client](#issue-mcp-server-not-found-by-client).
 2. **Manual server smoke test** — From the repo: `uv sync --extra dev` then `uv run cortex`. stderr should show a successful MCP startup; Ctrl+C to stop. If this fails, fix Python/uv/environment first ([Installation and Setup](#installation-and-setup)).
-3. **Handshake and tool listing** — After the client starts the server, confirm tools/resources are listed (not [0 tools](#issue-mcp-0-tools)). If you see 0 tools after a disconnect, reload MCP or follow that section’s recovery steps.
-4. **Transient disconnects** — If tools work intermittently, use [MCP error -32000: Connection closed](#issue-mcp-error-32000-connection-closed) (retry once, avoid parallel subagents on one connection, timeouts).
+3. **Handshake and tool listing** — After the client starts the server, confirm tools/resources are listed (not [0 tools](#issue-mcp-reports-zero-tools)). If you see 0 tools after a disconnect, reload MCP or follow that section’s recovery steps.
+4. **Transient disconnects** — If tools work intermittently, use [MCP error -32000: Connection closed](#issue-mcp-connection-closed) (retry once, avoid parallel subagents on one connection, timeouts).
 
 **Read-only audit scope (allowed)**:
 
@@ -155,7 +155,7 @@ From a **server** perspective this is graceful behavior (the server exits cleanl
    If you don’t verify the connection, the agent may work without MCP control. Use a lightweight check (e.g. ensure Cortex tools appear in the client, or call `check_mcp_connection_health` if available) before starting important agent work.
 
 3. **If disconnections are frequent**  
-   Check client configuration, timeouts, and network stability. See [MCP error -32000: Connection closed](#issue-mcp-error-32000-connection-closed) for mitigations.
+   Check client configuration, timeouts, and network stability. See [MCP error -32000: Connection closed](#issue-mcp-connection-closed) for mitigations.
 
 4. **Reconnect is automatic**  
    By default Cortex **exits** when the connection drops; the client starts a new process when it next needs MCP. No user reload needed. If you set `CORTEX_AUTO_RESTART=1`, you may then see "0 tools" after a disconnect and need to reload MCP.
@@ -165,9 +165,9 @@ The server distinguishes between:
 - **Graceful disconnection** (exit code 0): Client closed connection
 - **Actual errors** (exit code 1): Server-side failures
 
-If the **client** shows `MCP error -32000: Connection closed` during a tool call, see [MCP error -32000: Connection closed](#issue-mcp-error-32000-connection-closed).
+If the **client** shows `MCP error -32000: Connection closed` during a tool call, see [MCP error -32000: Connection closed](#issue-mcp-connection-closed).
 
-#### Issue: uvx cold start / MCP Initialize timeout {#issue-uvx-cold-start-mcp-timeout}
+#### Issue: uvx cold start (MCP timeout)
 
 **Symptoms**:
 
@@ -190,7 +190,7 @@ If the **client** shows `MCP error -32000: Connection closed` during a tool call
 
 3. **Suspect cache corruption** (rare): stop other `uv` processes, then `uv cache clean --force` and pre-warm again (the next run will be cold and slow by design).
 
-Related: [Stable MCP setup (recommended)](../getting-started.md#stable-mcp-setup-recommended), [README — With uvx (recommended)](../../README.md#with-uvx-recommended).
+Related: [Stable MCP setup (recommended)](../getting-started.md#stable-mcp-setup-recommended), [README quick start](../../README.md#quick-start).
 
 #### Issue: MCP server not found by client
 
@@ -210,9 +210,9 @@ Related: [Stable MCP setup (recommended)](../getting-started.md#stable-mcp-setup
    ```json
    {
      "mcpServers": {
-       "memory-bank": {
+       "cortex": {
          "command": "uvx",
-         "args": ["--from", "git+https://github.com/igrechuhin/cortex.git", "cortex"]
+         "args": ["--from", "git+https://github.com/igrechuhin/Cortex.git", "cortex"]
        }
      }
    }
@@ -220,55 +220,21 @@ Related: [Stable MCP setup (recommended)](../getting-started.md#stable-mcp-setup
 
 3. Restart the MCP client
 
-#### Issue: MCP error -32000: Connection closed {#issue-mcp-error-32000-connection-closed}
+#### Issue: MCP connection closed
 
-**Symptoms**:
+If a tool returns `MCP error -32000: Connection closed`, first check whether
+the server exited or the client reached its request timeout.
 
-- Tool call returns: `{"error":"MCP error -32000: Connection closed"}`
-- Occurs during long-running tools (e.g. `fix_markdown_lint`, `run_quality_gate`, `autofix`)
-- Occurs when **multiple subagents call MCP tools concurrently** (e.g. parallel fix quality + fix tests + fix docs)
+1. Reconnect the client and read `cortex://health/connection`.
+2. For an interrupted quality run, call `run_quality_gate()` with the same
+   configuration. A running result identifies an existing job.
+3. For other interrupted operations, inspect the
+   [workflow timeline](../api/tools.md#inspect-a-pipeline-timeline) before
+   retrying a write. A dropped reply does not tell you whether a write succeeded.
+4. If the error persists, see the [commit recovery steps](#mcp-disconnect-runbook-commit)
+   or follow the [read-only audit procedure](#mcp-unavailable-read-only-audits).
 
-**Cause**:
-
-The **client** (some MCP client bridges are more prone to this than others) closed the MCP connection before the tool finished. Two known triggers:
-
-1. **Client-side tool timeout** — a single long-running tool exceeds the client timeout (~10-20s).
-2. **Concurrent subagent tool calls** — when 3-4 tool calls are in-flight simultaneously from parallel subagents, some clients' aggregate pending-call timeout kills the shared MCP stdio connection even if individual tools are fast. This is the most common cause when using orchestration prompts (e.g. `/cortex/fix`) that launch parallel agents.
-
-**Why it matters**: After a disconnect the agent may keep running **without MCP**. It will not use Cortex tools (memory bank, rules, quality checks). Reconnect so the server restarts; for important work, re-run the task so the agent runs with MCP control. For disconnects **during the commit pipeline**, see the [MCP disconnect runbook (commit pipeline)](#mcp-disconnect-runbook-commit).
-
-**Reconnect is automatic**: By default Cortex exits when the connection drops; the client starts a new process when it next needs MCP. If you set `CORTEX_AUTO_RESTART=1`, you may need to reload MCP after a disconnect to restore tools.
-
-**Fix (what to do)**:
-
-1. **Retry once**  
-   The client or agent should retry the same tool once. Many connection drops are transient; the second call often succeeds.
-
-2. **Use local rumdl**  
-   For `fix_markdown_lint`, ensure the fast Rust-based `rumdl` CLI is available in the Python environment so the tool runs faster and is less likely to hit the client timeout:
-   - From project root: run `bash scripts/bootstrap.sh` or `uv sync --extra dev` so `.venv/bin/rumdl` is installed.
-   - See [rumdl and the markdown lint tool](#rumdl-and-the-markdown-lint-tool).
-
-3. **Use documented fallbacks in the commit pipeline**  
-   If a retry still fails with "Connection closed", follow the commit prompt’s fallback for that step (e.g. run markdown lint via shell for Step 12.5, or the fallback scripts for Step 12.6) and record "MCP connection closed; fallback used". Do not block the pipeline on "tool not found" after a disconnect—use the fallback.
-
-4. **Never run parallel subagents that call MCP tools**
-   Concurrent subagents sharing one MCP stdio connection will cause disconnects. Orchestration prompts (e.g. `fix.md`) must run targets **sequentially**, not in parallel. If you write a new prompt that calls MCP tools from multiple agents, ensure they run one at a time. See the `fix.md` Sequential Execution section for the pattern.
-
-HTTP/SSE or a stdio–HTTP bridge is not a supported workaround for this issue (it has been tried and does not resolve connection closed during long tools).
-
-**Server-side mitigations (already in place)**:
-
-- **Client cancel no longer crashes the server**: The server patches `_handle_request` to catch `ClosedResourceError` on `message.respond()`. When the client disconnects mid-response, the exception is absorbed instead of propagating to the anyio TaskGroup (which previously cancelled all in-flight tasks and killed the server process). The response is lost (the client is gone) but the server stays alive for the next connection.
-- **Minimal MCP stream writes in fast tools**: Phase A quality tooling (invoked via `run_quality_gate` and related zero-arg tools) uses server-side `logger.info` instead of `log_client` and `get_current_project_root()` (cached, sync) instead of `list_roots` round-trips, minimizing stream contention with concurrent tool responses.
-- Progress and heartbeat for long tools (e.g. 2 s heartbeat and wrapper progress for `fix_markdown_lint`, frequent progress for `run_quality_gate`).
-- Automatic retry for connection errors in the tool wrapper. Most tools get one retry; `fix_markdown_lint` gets **four attempts** (1 initial + 3 retries) with exponential backoff (1 s, 2 s, 4 s) to reduce commit-pipeline disconnects.
-- Batched markdown lint to reduce total duration.
-- **Long-running serialization and detached workers**:
-  - `fix_markdown_lint` is the only tool serialized by the long-running semaphore. If you call `fix_markdown_lint` while another `fix_markdown_lint` run is active, the second call **waits up to 600 seconds (10 minutes)** for the first to finish; if the first is still running after that, the server does **one short retry (5 seconds)** to absorb the race when the first call or auto-release frees the semaphore at the same moment, then returns an error if still busy. This allows sequential commit-pipeline calls that involve markdown lint to succeed when the second request arrives before the first has returned. See [Another long-running tool is in progress](#issue-another-long-running-tool-in-progress).
-  - `run_quality_gate` (Phase A) uses a **detached worker model** keyed by `args_hash`. Each public call waits at most 20 seconds for checks, including root-lock contention, then returns `status: "running"` with the existing `job_id` and `result_file` when a job exists. If the lock is busy and no result file exists, it returns a retryable `status: "error"` (`Phase A lock is busy; retry the gate.`), not failed checks. Repeat the same zero-argument call with unchanged configuration to resume rather than launch a duplicate; the default `force_fresh: true` does not replace a pending job. Running and timeout responses are infrastructure states, not completed gate results.
-
-#### Issue: Found 0 tools, 0 prompts, and 0 resources {#issue-mcp-0-tools}
+#### Issue: MCP reports zero tools
 
 **Symptoms**:
 
@@ -285,24 +251,17 @@ This happens when the client sends ListTools/ListPrompts/ListResources **before*
 - **Automatic recovery**: Some MCP clients support an auto-refresh interval (e.g. 60–300 seconds) for their MCP server list; if yours does, enabling it clears "0 tools" on the next refresh without a manual toggle.
 - **If you set CORTEX_AUTO_RESTART=1** and your client has no auto-refresh: reload MCP manually (disable/enable the Cortex server entry, or restart the client). Retry once first; optional: `CORTEX_USE_FALLBACK_ROOT=1`; see [mcp-tool-timeouts](../mcp-tool-timeouts.md).
 
-#### Issue: Another long-running tool is in progress {#issue-another-long-running-tool-in-progress}
+#### Issue: Another long-running tool in progress
 
-**Symptoms**:
+A quality run starts a detached worker. A call waits for up to 20 seconds
+and may return `status: "running"`. Keep the original job ID and repeat
+`run_quality_gate()` with the same configuration until the job finishes.
+Wait for the result before editing files or running `autofix()`.
 
-- Tool call returns a `RuntimeError` (example paraphrase; exact wording varies): another long-running tool is already in progress (`fix_markdown_lint`). Wait for it to finish (up to 10 minutes) and retry.
+If the workspace is locked and no job is available, retry after the other
+run completes. See [workspace occupancy](../api/tools.md#owned-runs-and-workspace-occupancy).
 
-**Cause**:
-
-- The long-running semaphore currently serializes **only** `fix_markdown_lint`. If the client (or agent) invokes a second `fix_markdown_lint` run while the first is still running, the second call **waits up to 600 seconds (10 minutes)** for the first to finish. If the first is still running after that, the server returns this error.
-- Phase A (`run_quality_gate`) concurrency is handled by its detached worker model, not by the long-running semaphore. Same-configuration calls resume the existing job and return its running handle or terminal outcome. Lock contention without an existing result file instead returns a retryable `status: "error"` (`Phase A lock is busy; retry the gate.`). This is not a completed check failure. Do not edit files or run auto-fixes while checks are active.
-
-**Fix (what to do)**:
-
-1. If you see this error while running `fix_markdown_lint`, the first run took longer than 600 seconds (10 minutes). Wait for it to finish, then retry the tool you wanted to run.
-2. Run mutating long-running tools sequentially: start `fix_markdown_lint` or `autofix` only after the quality gate has completed. A running handle means checks are still active, not that Phase A passed.
-3. In the commit pipeline, repeat `run_quality_gate()` with the same configuration until it returns a terminal outcome. Preserve the returned job ID and result path; do not start a separate worker or another commit against the workspace while that job remains active.
-
-#### MCP disconnect runbook (commit pipeline) {#mcp-disconnect-runbook-commit}
+#### MCP disconnect runbook (commit)
 
 Use this runbook when the Cortex MCP connection is lost **during** `/cortex/commit` (e.g. client shows `MCP error -32000: Connection closed` or "Connection closed", and the pipeline stops or cannot complete Step 12).
 
@@ -316,7 +275,7 @@ Use this runbook when the Cortex MCP connection is lost **during** `/cortex/comm
 | During Step 12.6 (file size / function length) | Quality checks | Client timeout | Retry once; if retry fails, use shell script fallbacks for file size and function length checks; record "MCP connection closed; fallback used". Do not skip Step 12.6. |
 | During Step 12.7 (tests with coverage) | `run_quality_gate()` (Step 12 final Phase A pass, includes tests) | Client disconnect or stale server version; current gate returns a running handle after a bounded wait | Reconnect and resume the same configuration. Repeat `status: "running"` responses until terminal; never launch a separate worker. If MCP remains unavailable, **block commit**. Pending checks are not a passing gate. |
 
-**Likely cause**: In most cases the **client** (some MCP client bridges are more prone to this than others) closed the connection—due to client-side tool-call timeout or IDE lifecycle—not a server crash. The tool may have completed on the server; the connection was already closed when the response was sent. To increase the client's timeout, see [MCP tool timeout configuration](#mcp-tool-timeout-configuration). See also [MCP error -32000: Connection closed](#issue-mcp-error-32000-connection-closed).
+**Likely cause**: In most cases the **client** (some MCP client bridges are more prone to this than others) closed the connection—due to client-side tool-call timeout or IDE lifecycle—not a server crash. The tool may have completed on the server; the connection was already closed when the response was sent. To increase the client's timeout, see [MCP tool timeout configuration](#mcp-tool-timeout-configuration). See also [MCP error -32000: Connection closed](#issue-mcp-connection-closed).
 
 **How to confirm**: Check MCP server stderr (or the client's Output / MCP logs) for lines like `MCP connection error in <tool_name> (attempt 1/2): ...` to see which tool and attempt failed. In one observed case (MCP log 1-18553), disconnect during `fix_markdown_lint` occurred **≈10 s** after the tool call started; compare that with client timeout settings. Session logs or repro: run `/cortex/commit`, let it reach the long step (e.g. 12.7), and note after how long the disconnect occurs.
 
@@ -325,7 +284,7 @@ Use this runbook when the Cortex MCP connection is lost **during** `/cortex/comm
 - **Steps with fallback (12.1, 12.5, 12.6)**: Retry once → if still failing, use documented shell/script fallback → record "MCP connection closed; fallback used" → continue pipeline. Never skip these steps based on Phase A.
 - **Step 12.7 (no fallback)**: Reconnect and repeat `run_quality_gate()` with unchanged configuration to resume the existing job. Preserve its `job_id` and `result_file`; keep polling running responses and retry lock-busy or timeout infrastructure states without treating them as failed checks. Do not mutate files while pending. If MCP remains unavailable, **block commit** and report the connection failure; earlier Phase A test results do not replace the final gate.
 
-**References**: Commit prompt "Connection closed" and "Step 12" sections; [MCP error -32000: Connection closed](#issue-mcp-error-32000-connection-closed); [Commit pipeline, long-running tools, and resource read timeouts](../mcp-tool-timeouts.md#commit-pipeline-long-running-tools-and-resource-read-timeouts) in mcp-tool-timeouts.
+**References**: Commit prompt "Connection closed" and "Step 12" sections; [MCP error -32000: Connection closed](#issue-mcp-connection-closed); [Commit pipeline, long-running tools, and resource read timeouts](../mcp-tool-timeouts.md#commit-pipeline-long-running-tools-and-resource-read-timeouts) in mcp-tool-timeouts.
 
 ### Development and Testing
 
@@ -410,7 +369,7 @@ When coverage options are passed explicitly (by CI or the Phase A gate), running
 3. **Reload the window**  
    After changing settings: Command Palette → "Developer: Reload Window", then use the Test view again.
 
-#### Step 12.7 and sandboxed environments {#step-127-and-sandboxed-environments}
+#### Step 12.7 and sandboxed environments
 
 **Symptoms**:
 
@@ -427,7 +386,7 @@ Sandboxed environments may block or limit subprocess execution, network, or long
 3. **Re-run the commit pipeline** after tests pass outside the sandbox, so Step 12.7 can complete (or run the pipeline in an environment where Step 12.7 is allowed).
 4. **Document the limitation**: If your environment routinely runs in a sandbox, document that commit must be run in an environment where test execution is allowed, or run tests manually before invoking commit.
 
-#### Step 12.7 Timeout and Connection Requirements {#step-127-timeout-and-connection-requirements}
+#### Step 12.7 Timeout and Connection Requirements
 
 **Overview**: Step 12.7 runs the final Phase A gate through zero-argument `run_quality_gate()`. The detached worker may take several minutes, but each public call waits at most 20 seconds for checks, including root-lock contention, before returning a pending handle or a retryable lock-busy error.
 
@@ -469,7 +428,7 @@ Sandboxed environments may block or limit subprocess execution, network, or long
 - **MCP tool timeout configuration**: See [MCP tool timeout configuration](#mcp-tool-timeout-configuration) below. A 30-second deadline accommodates each bounded `run_quality_gate()` call; other tools need deadlines covering their own durations.
 - **If the client disconnects sooner**: Reconnect and resume with the same configuration. Manual tests do not replace Step 12.7; block commit if MCP cannot provide a completed passing gate.
 
-#### MCP tool timeout configuration {#mcp-tool-timeout-configuration}
+#### MCP tool timeout configuration
 
 Some MCP client bridges apply a **client-side tool-call timeout**; when that is shorter than a long-running MCP tool (e.g. `fix_markdown_lint`, `run_quality_gate`), the client can close the connection and you see `MCP error -32000: Connection closed`. Reported behavior varies by client and version: some see ~60 s or 2 minutes, others see longer defaults; in one log (MCP log 1-18553), disconnect occurred **≈10 s** after `fix_markdown_lint` started, which may indicate a separate shorter limit in some builds or environments.
 
@@ -499,7 +458,7 @@ Values are in **milliseconds**. `600000` = 10 minutes; this is an example for to
 4. **Check pending work**: Preserve the returned handle and keep the pipeline configuration unchanged; do not run mutating tools while checks are active
 5. **Reconnect and resume**: Repeat `run_quality_gate()` to resume the same job. Retry lock-busy or timeout infrastructure states; if MCP remains unavailable, block commit
 
-**References**: Commit prompt Step 12.7 section; [MCP disconnect runbook (commit pipeline)](#mcp-disconnect-runbook-commit); [MCP error -32000: Connection closed](#issue-mcp-error-32000-connection-closed)
+**References**: Commit prompt Step 12.7 section; [MCP disconnect runbook (commit pipeline)](#mcp-disconnect-runbook-commit); [MCP error -32000: Connection closed](#issue-mcp-connection-closed)
 
 ### File Operations
 
@@ -885,38 +844,12 @@ Error: Section 'NonExistent' not found in shared.md
    }
    ```
 
-#### Issue: Context effectiveness shows no_data in analysis-only sessions
+#### Issue: Context analysis has no data
 
-**Symptoms**:
-
-- End-of-session Analyze report shows "No session logs found" or "Calls Analyzed: 0"
-- `analyze(target="context")` returns `"status": "no_data"`
-
-**Cause**:
-
-When the only action in the session is running the Analyze (End of Session) prompt, no `load_context` calls were made, so there is no context-effectiveness data for the current session. This is **expected behavior**, not an error.
-
-**Solution**:
-
-- No action required. Report the manual summary (e.g. files used from Pre-Analysis Checklist) in the Context Effectiveness Analysis section.
-- **Optional**: To record one call for metrics, run `session_start()` or `load_context(task_description="end-of-session analysis", token_budget=5000)` before running the analysis steps.
-
-#### Issue: load_context zero-budget, omitted budget, or zero-files (configuration error)
-
-**Symptoms**:
-
-- `load_context` returns a validation error when `token_budget` is **omitted** or set to `0` for a non-trivial task
-- Context-effectiveness analysis reports `token_budget=0` or `files_selected=0` for refactor/fix/debug/implement tasks in `learned_patterns` or recommendations
-
-**Cause**:
-
-For non-trivial tasks (refactor, fix, debug, implement), an **explicit non-zero** `token_budget` is required. Omitting `token_budget` or passing `token_budget=0` returns a validation error. Zero files selected indicates the caller did not request adequate context.
-
-**Solution**:
-
-1. **Always pass an explicit** `token_budget` for non-trivial work: e.g. `load_context(task_description="...", token_budget=10000)` or `token_budget=15000` for fix/debug, `token_budget=20000` or higher for implement/add.
-2. Do not omit `token_budget` or pass `token_budget=0` for refactor/fix/debug/implement; the tool returns a validation error for non-trivial tasks.
-3. If context-effectiveness reporting flags zero-budget or zero-files in historical sessions, treat it as a configuration error and document the recommendation to use task-appropriate explicit budgets in future runs.
+`cortex://analysis` may have no context observations in a session that
+only ran analysis. Start with `session()` and read `cortex://context` during
+the task. Check the reported project root, loaded files, and budget before
+diagnosing a retrieval failure. If the history is empty, report that gap.
 
 #### Issue: Context usage statistics on disk never reflect new telemetry quality rules
 
@@ -1204,57 +1137,13 @@ When the GitHub Actions "Code Quality" workflow fails on push (e.g. [run #244](h
 
 **Still CI-only or environment-dependent** (not reproduced by `make check-ci-parity`): spell check via **cspell** (installed with npm in Actions), the **eval** suite and baseline compare steps, **Codecov** upload, and optional health-check artifact steps. If CI fails on one of those, use the workflow log and the corresponding script or job name as the source of truth.
 
-#### rumdl and the markdown lint tool
+#### Markdown lint with rumdl
 
-The `fix_markdown_lint` MCP tool and the commit pipeline now use the Rust-based `rumdl` CLI, discovered as `rumdl` on `PATH`. In this repo, `rumdl` is installed into the Python virtual environment (for example via `bash scripts/bootstrap.sh` or `uv sync --extra dev`, which provide `.venv/bin/rumdl`).
-
-#### Issue: fix_markdown_lint returns failures without rule codes
-
-**Symptoms**:
-
-- `fix_markdown_lint` returns `success: false` and `files_with_errors: N` (N > 0)
-- Each failing file has `"error_message": "Markdown lint failed"` but `"errors": []` (empty list)
-- No rule codes (e.g. MD036, MD022) are present in the response
-- Agent cannot target fixes without rule codes
-
-**Causes**:
-
-- Batch markdownlint run failed (non-zero exit) and stderr parsing did not extract rule codes
-- markdownlint output format differs from expected `file:line:rule` pattern
-- Batch failure occurred but per-file error details were not captured
-
-**Solution**:
-
-1. **Retry once**: The tool now includes improved stderr parsing and per-file fallback. Retry `fix_markdown_lint` once—it may succeed on the second attempt.
-
-2. **If retry still returns no rule codes**: Run markdown lint locally with `rumdl` to obtain rule codes:
-
-   ```bash
-   # From project root (uses project virtualenv)
-   uv run rumdl check --fix .
-   ```
-
-3. **Review output**: The local run will show rule codes (e.g. `file.md:15:3 MD036/heading-style`) and file locations.
-
-4. **Fix violations**: Apply fixes based on rule codes, then re-run the commit pipeline.
-
-5. **For commit pipeline**: Record "fix_markdown_lint returned no rule codes; used local markdownlint fallback" in commit output.
-
-**Prevention**:
-
-- The tool now includes improved stderr parsing that handles format variations
-- When batch fails, the tool automatically falls back to per-file runs to obtain rule codes
-- This should reduce occurrences of "no rule codes" responses
-
-##### Recommended: local install (no global install needed)
-
-From the project root:
-
-```bash
-bash scripts/bootstrap.sh
-```
-
-This installs all Python dependencies (including `rumdl`) into `.venv/`. The MCP tool will use the `rumdl` binary from that environment when present, so no global install is needed when running lint.
+The Cortex package installs `rumdl`. Read `markdown_result` from
+`run_quality_gate()` to find the file, line, and rule for a Markdown failure.
+Run `autofix()` for automatic repairs after the gate finishes. Review the
+diff before repeating the gate. See the [formatting guide](markdown-formatting.md)
+for heading and emphasis examples.
 
 ### Refactoring Issues
 
@@ -1420,68 +1309,29 @@ No action needed - performance is normal after initialization.
 
 ### Check Server Status
 
-```bash
-# Test server startup
-uv run cortex
-
-# Should see:
-# MCP server started successfully
-```
+Run `uv run cortex --help` from a development checkout to check that the
+executable loads. The stdio server waits for requests when run without
+arguments. Read `cortex://health/connection` from the client to confirm
+the handshake succeeded.
 
 ### Check Memory Bank Structure
 
-```json
-{
-  "tool": "query_memory_bank",
-  "args": {
-    "query_type": "stats"
-  }
-}
-```
-
-Returns:
-
-- File count and sizes
-- Token usage
-- Version history size
-- Metadata status
+Read `cortex://structure` to check the resolved directories. Call
+`session()` for a brief with the core file count, missing files, and
+project health.
 
 ### Validate Everything
 
-```json
-{
-  "tool": "validate_memory_bank",
-  "args": {
-    "project_root": "/path/to/project",
-    "fix_issues": false
-  }
-}
-```
-
-Returns:
-
-- Schema validation results
-- Link validation results
-- Duplication detection results
-- Quality score
+Read `cortex://validation` for documentation issues. For workflow checks,
+use `run_docs_gate()` and `run_quality_gate()` as described in the
+[quality pipeline](../api/tools.md#commit-and-quality-pipeline-zero-arg-mcp-tools).
+Wait for a terminal result before reporting success.
 
 ### Check Structure Health
 
-```json
-{
-  "tool": "check_structure_health",
-  "args": {
-    "project_root": "/path/to/project"
-  }
-}
-```
-
-Returns:
-
-- Health score (0-100)
-- Required directories status
-- Symlink status
-- Recommendations
+If the layout is incomplete, compare the resolved root and the files in
+the [initialization guide](../prompts/initialize.md#verify-the-result).
+Check for a legacy layout before creating another Memory Bank.
 
 ## Logging and Debugging
 

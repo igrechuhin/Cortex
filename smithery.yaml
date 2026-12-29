@@ -6,5 +6,5 @@ startCommand:
   commandFunction:
     # A JS function that produces the CLI command based on the given config to start the MCP on stdio.
     |-
-    (config) => ({ command: 'python', args: ['src/cortex/main.py'] })
+    (config) => ({ command: 'cortex', args: [] })
   exampleConfig: {}

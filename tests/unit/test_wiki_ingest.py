@@ -79,6 +79,32 @@ def test_write_wiki_ingest_skips_index_when_row_already_present(tmp_path: Path) 
     ).read_text(encoding="utf-8")
 
 
+def test_summary_and_catalog_keep_wrapped_link_labels(tmp_path: Path) -> None:
+    """Links in the source are relative to a different directory."""
+    wiki_root = get_cortex_path(tmp_path, CortexResourceType.WIKI)
+    wiki_root.parent.mkdir(exist_ok=True)
+    _ = ensure_default_wiki_layout(tmp_path)
+    content = "# Guide\n\nRead the [guide](../guide.md) and\n[notes](../../notes.md).\n"
+    source = wiki_root / WikiCategoryDir.SOURCES.value / "guide.md"
+    _ = source.write_text(content, encoding="utf-8")
+    result = write_wiki_ingest_summary_and_index(
+        project_root=tmp_path,
+        wiki_root=wiki_root,
+        source_slug="guide",
+        title="Guide",
+        content=content,
+        tags=None,
+    )
+    assert source.read_text(encoding="utf-8") == content
+    page = tmp_path / result.summary_project_posix
+    for path in (page, wiki_root / WikiRootDocument.INDEX.value):
+        text = path.read_text(encoding="utf-8")
+        assert "Read the guide and notes." in text
+        assert "../guide.md" not in text
+        assert "../../notes.md" not in text
+        assert "sources/guide.md)" in text
+
+
 def test_stable_upsert_separates_revision_heading_with_blank_line(
     tmp_path: Path,
 ) -> None:

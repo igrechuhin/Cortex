@@ -16,6 +16,28 @@ import pytest
 from cortex.main import main
 
 
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_help_exits_before_startup(
+    flag: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    with (
+        patch("sys.argv", ["cortex", flag]),
+        patch.dict("os.environ", {"CORTEX_DEV": "1", "CORTEX_AUTO_RESTART": "1"}),
+        patch("cortex.main.subprocess.call") as spawn,
+        patch("cortex.main.mcp.run") as run,
+    ):
+        # Act
+        main()
+
+    # Assert
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "Usage: cortex" in output.err
+    spawn.assert_not_called()
+    run.assert_not_called()
+
+
 @patch("cortex.main.get_effective_transport", return_value="stdio")
 class TestMainErrorHandling:
     """Tests for main() error handling paths."""

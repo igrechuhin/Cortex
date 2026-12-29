@@ -38,6 +38,7 @@ from cortex.bridge import (
     cortex_repo_root,
     get_bridge_port,
     get_bridge_url,
+    main,
     read_subprocess_stderr,
     require_server_deps,
     run_bridge,
@@ -54,7 +55,16 @@ class TestGetBridgeUrl:
         monkeypatch.delenv(CORTEX_BRIDGE_URL_ENV, raising=False)
         assert get_bridge_url() == DEFAULT_BRIDGE_URL
 
+    @pytest.mark.parametrize("raw", ["0", "-1", "65536", "invalid", ""])
+    def test_invalid_port_uses_default_url(
+        self, monkeypatch: pytest.MonkeyPatch, raw: str
+    ) -> None:
+        monkeypatch.delenv(CORTEX_BRIDGE_URL_ENV, raising=False)
+        monkeypatch.setenv(CORTEX_BRIDGE_PORT_ENV, raw)
+        assert get_bridge_url() == DEFAULT_BRIDGE_URL
+
     def test_returns_env_value_when_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(CORTEX_BRIDGE_PORT_ENV, "8123")
         monkeypatch.setenv(CORTEX_BRIDGE_URL_ENV, "http://localhost:9000/mcp")
         assert get_bridge_url() == "http://localhost:9000/mcp"
 
@@ -67,6 +77,29 @@ class TestGetBridgeUrl:
     ) -> None:
         monkeypatch.setenv(CORTEX_BRIDGE_URL_ENV, "   ")
         assert get_bridge_url() == DEFAULT_BRIDGE_URL
+
+
+def test_bridge_uses_child_port_and_inherits_logs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Arrange
+    monkeypatch.delenv(CORTEX_BRIDGE_URL_ENV, raising=False)
+    monkeypatch.setenv(CORTEX_BRIDGE_PORT_ENV, "8123")
+    with (
+        patch("cortex.bridge.subprocess.Popen") as spawn,
+        patch("cortex.bridge.wait_for_url") as wait,
+        patch("cortex.bridge.run_bridge") as run,
+    ):
+        # Act
+        main()
+
+    # Assert
+    options = spawn.call_args.kwargs
+    assert options["env"][CORTEX_BRIDGE_PORT_ENV] == "8123"
+    assert options["stdout"] == subprocess.DEVNULL
+    assert options["stderr"] is None
+    _ = wait.assert_awaited_once_with("http://127.0.0.1:8123/mcp", spawn.return_value)
+    _ = run.assert_awaited_once_with("http://127.0.0.1:8123/mcp")
 
 
 class TestGetBridgePort:

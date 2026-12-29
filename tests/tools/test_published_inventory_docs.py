@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -13,6 +14,8 @@ from cortex.discovery.published_inventory import (
     published_inventory_json,
     published_inventory_payload,
 )
+from cortex.setup.lazy_prompt_registration import apply_setup_prompt_visibility
+from cortex.tools.config import ProjectConfigStatus
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _README = _REPO_ROOT / "README.md"
@@ -39,6 +42,31 @@ def test_tool_inventory_json_matches_code() -> None:
 
 
 @pytest.mark.timeout(15)
+def test_conditional_inventory_matches_runtime_visibility() -> None:
+    # Arrange
+    status = ProjectConfigStatus(
+        memory_bank_initialized=True,
+        structure_configured=True,
+        migration_needed=False,
+        tiktoken_cache_available=True,
+        codegraph_configured=False,
+    )
+    with (
+        patch("cortex.setup.lazy_prompt_registration.mcp.enable") as enable,
+        patch("cortex.setup.lazy_prompt_registration.mcp.disable") as disable,
+    ):
+        # Act
+        assert apply_setup_prompt_visibility(status)
+
+    # Assert
+    enable.assert_called_once_with(names={"setup_codegraph"}, components={"prompt"})
+    calls = enable.call_args_list + disable.call_args_list
+    names = {name for call in calls for name in call.kwargs["names"]}
+    inventory = json.loads(_GENERATED_JSON.read_text(encoding="utf-8"))
+    assert names == set(inventory["prompts"]["conditional"])
+
+
+@pytest.mark.timeout(15)
 def test_readme_inventory_markers_match_code() -> None:
     """README must embed counts matching TOOL_CATEGORIES and static resources."""
     text = _README.read_text(encoding="utf-8")
@@ -56,6 +84,10 @@ def test_readme_inventory_markers_match_code() -> None:
     prompts = payload["prompts"]
     assert isinstance(prompts, dict)
     assert prompts_max == prompts["max_exposed"]
+    # The visible copy must stay in sync with the machine-readable comment.
+    assert f"**{tools_count} tools**" in text
+    assert f"**{resources_count} resources**" in text
+    assert f"**{prompts_max} built-in setup prompts**" in text
 
 
 @pytest.mark.timeout(15)

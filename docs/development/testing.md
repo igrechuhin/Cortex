@@ -271,7 +271,7 @@ The CI pipeline enforces:
 - **All tests must pass**
 - **Coverage must be ≥90%**
 - **No test skips without justification**
-- **Code formatting with Black/isort**
+- **Code formatting with Black and import sorting with Ruff**
 
 ---
 
@@ -1910,7 +1910,7 @@ Before submitting a PR, verify:
 - [ ] Edge cases covered
 - [ ] No hardcoded test data (use fixtures)
 - [ ] Integration tests marked with `@pytest.mark.integration`
-- [ ] Code formatted: `black . && isort .`
+- [ ] Code formatted: `make fix`
 
 ---
 

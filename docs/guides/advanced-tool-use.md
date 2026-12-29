@@ -2,6 +2,9 @@
 
 ## Overview
 
+This historical research note predates the current server. For supported
+operations use the [MCP reference](../api/tools.md#current-published-mcp-surface-canonical).
+
 This guide documents research and recommendations for using Anthropic's advanced tool use features (November 2025) with Cortex MCP tools: Tool Use Examples, Tool Search (defer loading), and Programmatic Tool Calling.
 
 **Reference**: [Anthropic Engineering – Advanced Tool Use](https://www.anthropic.com/engineering/advanced-tool-use)

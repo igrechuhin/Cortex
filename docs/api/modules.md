@@ -1,6 +1,9 @@
 # Cortex API Modules Documentation
 
-Comprehensive documentation of all modules in the Cortex system, organized by development phase. Each phase builds upon the previous one to create a complete knowledge management and refactoring system.
+This historical catalog groups implementation examples by development phase.
+For current module locations, see the [source tree](../../src/cortex/) and
+[architecture](../architecture.md). Client integrations should use the
+[published MCP reference](tools.md#current-published-mcp-surface-canonical).
 
 ## Table of Contents
 

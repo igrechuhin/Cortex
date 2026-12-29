@@ -29,7 +29,7 @@ The script prints the top 10 files by uncovered line count (and sample line numb
 
 ## Integration tests vs unit tests (consolidated tools)
 
-For consolidated tools that use **handler dispatch** (e.g. `query_memory_bank`, `query_usage`), see the **Coverage Expectations for Consolidated Tools** section in [testing-standards.mdc](../../.cortex/synapse/rules/general/testing-standards.mdc).
+For consolidated tools that use **handler dispatch** (e.g. `manage_file`, `session`), see the **Coverage Expectations for Consolidated Tools** section in [testing-standards.mdc](../../.cortex/synapse/rules/general/testing-standards.mdc).
 
 - **Unit tests with mocks**: Typically achieve 80–90% coverage. Handler imports and dispatch branches may not run when handlers are mocked. Use when you need fast, isolated tests and 90%+ is acceptable.
 - **Integration tests**: Call the real tool so all handlers and imports run. Use when you need 95%+ coverage or must validate handler dispatch and error paths end-to-end.

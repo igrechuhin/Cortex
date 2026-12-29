@@ -223,7 +223,7 @@ formats and recovery limits. Review [link maintenance during plan moves](../api/
 and [archive link repair](../api/tools.md#planoperationrepair_archive_links)
 if a plan changes location. Use `run_docs_gate()` to verify roadmap sync.
 
-## FastMCP v3 tool-compat flags
+## Compatibility settings for tool-only clients
 
 Tool-only clients can opt into resource/prompt wrappers in `.cortex/config/optimization.json`:
 

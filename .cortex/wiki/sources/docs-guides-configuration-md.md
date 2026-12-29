@@ -4,7 +4,10 @@ This guide covers all configuration options for Cortex.
 
 ## Overview
 
-Cortex uses JSON configuration files for various features. Configuration files are stored in the project root and are **not** tracked by Git (add them to `.gitignore`).
+Cortex stores project settings under `.cortex/config/`. Share reviewed
+settings with your team. Keep secrets and machine-specific data out of
+version control. The [ignore rules](../../.gitignore) show which local
+artifacts this repository excludes.
 
 ## Configuration Files
 

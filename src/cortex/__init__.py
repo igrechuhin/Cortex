@@ -1,4 +1,4 @@
-"""MCP Memory Bank - Structured documentation system for AI assistants."""
+"""Cortex MCP server for shared project memory, plans, and quality checks."""
 
 # Core infrastructure (Phase 1)
 from cortex.analysis.insight_engine import InsightEngine

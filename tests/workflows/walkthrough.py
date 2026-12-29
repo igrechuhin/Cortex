@@ -184,8 +184,11 @@ async def _run(root: Path) -> dict[str, str]:
             "cortex.tools.logging.instrumentation.get_agent_log_context",
             lambda: ("demo", None, None),
         )
-        ordinary = await _ordinary(root)
-        recovery = await recovery_examples(root)
+        # AI: Keep the presentation output focused on decisions. Exceptions
+        # and guard failures still reach the terminal.
+        with patch("cortex.tools.logging.instrumentation.emit"):
+            ordinary = await _ordinary(root)
+            recovery = await recovery_examples(root)
         return {**ordinary, **recovery, **swift_examples(root)}
 
 

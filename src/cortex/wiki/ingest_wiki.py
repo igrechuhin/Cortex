@@ -1,5 +1,7 @@
 """Wiki routing for MCP ``ingest`` when ``.cortex/wiki/`` exists."""
 
+# cspell:words softbreak hardbreak
+
 from __future__ import annotations
 
 import json
@@ -8,12 +10,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from markdown_it import MarkdownIt
+
 from cortex.tools.ingest.slug import allocate_unique_source_path
 from cortex.wiki.categories import (
     WIKI_INGEST_SUMMARY_CATEGORY_DIRS,
     WikiCategoryDir,
 )
 from cortex.wiki.wiki_root_files import WikiRootDocument
+
+_CATALOG_CELL_LIMIT = 200
 
 # AI: Summary pages never land in ``sources/`` (immutable raw only) or ``WikiRootDocument`` files.
 _WIKI_SUMMARY_CATEGORY_VALUES: frozenset[str] = frozenset(
@@ -40,8 +46,8 @@ def _strip_table_cell(value: str) -> str:
     """Remove characters that break the pipe table in the wiki catalog file."""
     collapsed = " ".join(value.split())
     cleaned = collapsed.replace("|", "/")
-    if len(cleaned) > 200:
-        return f"{cleaned[:197]}..."
+    if len(cleaned) > _CATALOG_CELL_LIMIT:
+        return f"{cleaned[: _CATALOG_CELL_LIMIT - 3]}..."
     return cleaned
 
 
@@ -51,16 +57,21 @@ def wiki_catalog_summary_line(title: str, content: str) -> str:
 
 
 def _first_summary_line(title: str, content: str) -> str:
-    """Derive a single-line summary from title + body (no LLM)."""
-    for line in content.splitlines():
-        stripped = line.strip()
-        if not stripped:
+    """Keep link labels, since the summary and catalog have different base paths."""
+    for block in MarkdownIt("commonmark").parse(content):
+        if block.type != "inline" or not block.children:
             continue
-        if stripped.startswith("#"):
-            stripped = stripped.lstrip("#").strip()
-        if stripped.casefold() == title.strip().casefold():
+        text = "".join(
+            " " if token.type in {"softbreak", "hardbreak"} else token.content
+            for token in block.children
+        ).strip()
+        if not text or text.casefold() == title.strip().casefold():
             continue
-        return _strip_table_cell(stripped)
+        if len(text) > _CATALOG_CELL_LIMIT:
+            end = text[:_CATALOG_CELL_LIMIT].rfind(". ")
+            if end >= 0:
+                text = text[: end + 1]
+        return _strip_table_cell(text)
     return _strip_table_cell(title)
 
 

@@ -14,6 +14,8 @@
 - ✅ **Isolate test workflows from installed plugin settings** - COMPLETE (2026-12-29) - <!-- memory_type: status -->
 Cleared inherited workflow settings in the shared test fixture so source tests use their temporary projects. Native plugin tests still set their own package. The full suite passed 10,119 tests with four skips and 92.18% coverage under a native launcher.
 
+- ✅ **Cortex onboarding and workflow review [../reviews/review-cortex-onboarding-and-workflow-review-2026-12-29.md]** - COMPLETE (2026-12-29) - [Cortex onboarding and workflow review](../reviews/review-cortex-onboarding-and-workflow-review-2026-12-29.md) — Review report for Cortex onboarding and workflow review (2026-12-29); key findings summarized.
+
 ## Completed Work (2026-12-28)
 
 - ✅ **Protect workflow file rollback from conflicting edits** - COMPLETE (2026-12-28) - Added a read-only preview and journaled rollback for verified workflow writes. Git conflicts and unowned edits stop restoration. Covered interrupted creation and access-time changes in review. The full gate passed with 91.81% global and 98.19% changed-line coverage.

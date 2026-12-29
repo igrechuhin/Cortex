@@ -96,17 +96,9 @@ class PipelineClaimLockTimeout(Exception):
 def pipeline_claim_lock(
     target_file: Path, timeout_seconds: float | None = None
 ) -> Iterator[None]:
-    """Serialize ownership CLAIMS across threads/processes; fail closed.
-
-    # AI: unlike pipeline_state_lock (best-effort, which yields UNLOCKED on
-    # timeout because a stalled state write must never crash the
-    # orchestrator), an ownership claim that proceeds without the lock lets
-    # two timed-out claimants adopt the same dead-owned run — the exact
-    # shared-run-window bug per-connection run ids exist to prevent. A
-    # claim timeout therefore raises, and callers mint a fresh id instead.
-    Stale locks (abandoned >180s) are cleared by the same poll loop used by
-    pipeline_state_lock.
-    """
+    """Serialize ownership claims and raise on timeout."""
+    # AI: Two unlocked claimants could adopt the same abandoned run.
+    # Callers can mint a fresh id when the ownership lock times out.
     timeout = (
         _CLAIM_LOCK_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
     )

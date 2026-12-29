@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-MCP Memory Bank - Main Entry Point
+Cortex MCP server entry point.
 
 This is the main entry point for the Memory Bank MCP server.
 All tool implementations are in the tools/ package.
@@ -54,7 +54,7 @@ from cortex.transport_config import (  # noqa: E402
 
 cortex.core.logging_config.apply_cortex_format_to_third_party_loggers()
 
-# Setup prompts (initialize, migrate, populate_tiktoken_cache) and synapse
+# Conditional setup prompts and Synapse
 # prompts are now registered lazily on the first list_prompts call via
 # cortex.setup.lazy_prompt_registration.  This ensures the correct project
 # root — supplied by the IDE client through the MCP roots/list capability —
@@ -313,6 +313,17 @@ def main() -> None:
     workspace, Cortex may create ``.cortex/wiki/`` from bundled defaults when
     ``.cortex/`` exists (see ``bootstrap_wiki_if_cortex_present``).
     """
+    if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
+        print(
+            """Usage: cortex [-h | --help]
+
+Start the Cortex MCP server over stdio by default.
+Set CORTEX_MCP_TRANSPORT to stdio, streamable-http, or sse.
+Setting CORTEX_MCP_PORT alone selects streamable-http.
+Use -h or --help to print this message and exit.""",
+            file=sys.stderr,
+        )
+        return
     if os.environ.get("CORTEX_DEV") == "1":
         _run_dev_mode()
     if "--inner" in sys.argv or os.environ.get("CORTEX_INNER") == "1":
