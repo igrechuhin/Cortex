@@ -2,10 +2,11 @@
 
 import subprocess
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from cortex.services.framework_adapters import python_adapter
 from cortex.services.framework_adapters.python_adapter import PythonAdapter
 from cortex.services.framework_adapters.swift_adapter import SwiftAdapter
 from cortex.services.framework_adapters.test_selection import (
@@ -28,7 +29,7 @@ def test_python_filter_is_one_argv_element_without_global_coverage(
     completed = subprocess.CompletedProcess(["python3"], 0, "2 passed in 0.2s", "")
     with (
         patch.object(adapter, "get_command", return_value="python3"),
-        patch("subprocess.run", return_value=completed) as run,
+        patch.object(python_adapter, "run_pytest", return_value=completed) as run,
     ):
         _ = adapter.run_tests(test_filter=selection)
     command = run.call_args.args[0]
@@ -43,7 +44,7 @@ def test_python_default_retains_coverage_threshold(tmp_path: Path) -> None:
     with (
         patch.object(adapter, "get_command", return_value="python3"),
         patch.object(adapter, "_pytest_parallel_requested", return_value=False),
-        patch("subprocess.run", return_value=completed) as run,
+        patch.object(python_adapter, "run_pytest", return_value=completed) as run,
     ):
         _ = adapter.run_tests()
     command = run.call_args.args[0]
@@ -55,23 +56,21 @@ def test_python_collection_uses_same_selection(tmp_path: Path) -> None:
     adapter = PythonAdapter(str(tmp_path))
     collected = subprocess.CompletedProcess(["python3"], 0, "2 tests collected", "")
     completed = subprocess.CompletedProcess(["python3"], 0, "2 passed in 0.2s", "")
-    progress: list[tuple[int, int]] = []
+    progress = MagicMock()
+
     with (
         patch.object(adapter, "get_command", return_value="python3"),
-        patch("subprocess.run", side_effect=[collected, completed]) as run,
+        patch.object(
+            python_adapter, "run_pytest", side_effect=[collected, completed]
+        ) as run,
     ):
-        _ = adapter.run_tests(
-            test_filter="central_bank",
-            progress_callback=lambda completed, total: progress.append(
-                (completed, total)
-            ),
-        )
+        _ = adapter.run_tests(test_filter="central_bank", progress_callback=progress)
     assert run.call_count == 2
     assert "--collect-only" in run.call_args_list[0].args[0]
     for call in run.call_args_list:
         assert "central_bank" in call.args[0]
         assert "-k" in call.args[0]
-    assert progress
+    assert run.call_args.args[3:] == (progress, 2)
 
 
 def test_selected_python_success_does_not_require_coverage() -> None:
@@ -94,12 +93,13 @@ def test_python_run_passes_expression_without_shell(tmp_path: Path) -> None:
     completed = subprocess.CompletedProcess(["python3"], 0, "2 passed in 0.2s", "")
     with (
         patch.object(adapter, "get_command", return_value="python3"),
-        patch("subprocess.run", return_value=completed) as run,
+        patch.object(python_adapter, "run_pytest", return_value=completed) as run,
     ):
         result = adapter.run_tests(test_filter="central_bank", timeout=9)
     assert result.success
     assert "central_bank" in run.call_args.args[0]
-    assert run.call_args.kwargs["timeout"] == 9
+    # BELIEF: The third launch argument carries the adapter's monotonic deadline.
+    assert 0 < run.call_args.args[2].remaining(["python3"]) <= 9
     assert "shell" not in run.call_args.kwargs
 
 

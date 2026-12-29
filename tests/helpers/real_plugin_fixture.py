@@ -3,25 +3,21 @@
 import json
 import subprocess
 import sys
-from enum import Enum
 from pathlib import Path
 from typing import TextIO
 
 from mcp import StdioServerParameters
 from pydantic import BaseModel, Field
 
-from cortex.setup.plugin_package import assemble
-from tests.helpers.plugin_launch_models import (
+from cortex.core.workflow_entries import PACKAGE_ENV
+from cortex.setup.plugin_inventory import PluginHost
+from cortex.setup.plugin_launch import (
     GeneratedServer,
     StartupCommand,
     read_plugin_launch,
 )
+from cortex.setup.plugin_package import assemble
 from tests.helpers.uv_test_state import UvTestState
-
-
-class PluginHost(str, Enum):
-    CLAUDE = "claude"
-    CODEX = "codex"
 
 
 class StartupContext(BaseModel):
@@ -46,11 +42,17 @@ class RealPlugin(BaseModel):
             item.replace("${CLAUDE_PLUGIN_ROOT}", str(self.root))
             for item in self.server.args
         ]
+        environment = {**state.environment(), **self.server.env}
+        if self.host is PluginHost.CLAUDE:
+            # BELIEF: The host substitutes the plugin root in environment values too.
+            environment[PACKAGE_ENV] = environment[PACKAGE_ENV].replace(
+                "${CLAUDE_PLUGIN_ROOT}", str(self.root)
+            )
         return StdioServerParameters(
             command=self.server.command,
             args=args,
             cwd=workspace,
-            env={**state.environment(), **self.server.env},
+            env=environment,
         )
 
 

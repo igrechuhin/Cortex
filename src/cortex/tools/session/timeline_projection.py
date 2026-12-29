@@ -35,6 +35,7 @@ class Timeline(BaseModel):
     run_id: str
     lifecycle: str
     blocker: str | None
+    decisions: list[dict[str, object]] = Field(default_factory=list[dict[str, object]])
     attempts: list[AttemptRow] = Field(default_factory=list[AttemptRow])
     step_id: str | None = None
     attempt_id: str | None = None
@@ -147,6 +148,9 @@ class Pagination(BaseModel):
             lifecycle=lifecycle,
             blocker=_blocker(history, run.pipeline, closed, at),
         )
+        result.decisions = [gate.projection() for gate in run.gates[-24:]]
+        if run.gate and not run.gate.published:
+            result.blocker = run.gate.state.value
         if self.attempt_id:
             self._details(db, history, result, offset)
         else:

@@ -15,8 +15,9 @@ from cortex.core.file_snapshot import FileStateCache
 from cortex.core.models import OperationStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.core.phase_outcomes import PhaseStatus as PhaseStatus
-from cortex.core.phase_outcomes import phase_outcome
+from cortex.core.snapshot_restore import inspect_rollback, restore_snapshot
 from cortex.experience.workflow_attempt import Worker
+from cortex.experience.workflow_recovery import guard_workflow
 
 from .phase_contracts import validate_result, validate_task
 from .phase_result_receipt import PhaseResultReceipt
@@ -28,7 +29,7 @@ from .pipeline_handoff_lock import (
     pipeline_claim_lock,
     pipeline_state_lock,
 )
-from .pipeline_handoff_session import get_session_id
+from .pipeline_handoff_session import get_session_id, require_bound_session
 
 logger = logging.getLogger(__name__)
 
@@ -55,10 +56,20 @@ def pipeline_dir(
     return base / session_id / pipeline
 
 
-def get_file_state_cache(session_id: str, project_root: Path) -> FileStateCache:
+def get_file_state_cache(
+    session_id: str, project_root: Path, pipeline: str = "default"
+) -> FileStateCache:
     """Create a session-scoped file state cache instance."""
     base = get_cortex_path(project_root, CortexResourceType.SESSION)
-    return FileStateCache(base / session_id)
+    if (
+        not session_id
+        or Path(session_id).name != session_id
+        or session_id in (".", "..")
+    ):
+        raise ValueError("Missing or invalid snapshot owner")
+    return FileStateCache(
+        base / session_id, project_root, pipeline, pipeline_claim_lock
+    )
 
 
 def task_path(pipeline_dir: Path, phase: str) -> Path:
@@ -148,7 +159,14 @@ def op_init(project_root: Path, pipeline: str, data: str | None) -> str:
     resume_run_id = extra.pop("resume_run_id", None)
     prefer = resume_run_id if isinstance(resume_run_id, str) and resume_run_id else None
     pdir = pipeline_dir(project_root, pipeline, prefer_run_id=prefer)
-    return _prepare_pipeline(project_root, pdir, pipeline, extra)
+    if not state_path(pdir).exists():
+        return _prepare_pipeline(project_root, pdir, pipeline, extra)
+    try:
+        with pipeline_claim_lock(pdir.with_name(f".{pdir.name}-publication")):
+            guard_workflow(project_root, pdir)
+            return _prepare_pipeline(project_root, pdir, pipeline, extra)
+    except (OSError, ValueError, sqlite3.Error, PipelineClaimLockTimeout) as exc:
+        return json.dumps({"status": "error", "error": str(exc)})
 
 
 def _prepare_pipeline(
@@ -216,8 +234,13 @@ def op_write_task(
     pdir.mkdir(parents=True, exist_ok=True)
     payload: dict[str, object] = {**fields, "phase": phase, "written_at": now_iso()}
     tfile = task_path(pdir, phase)
-    with pipeline_state_lock(tfile):
-        atomic_write_json(tfile, payload)
+    try:
+        with pipeline_claim_lock(pdir.with_name(f".{pdir.name}-publication")):
+            guard_workflow(project_root, pdir, phase)
+            with pipeline_state_lock(tfile):
+                atomic_write_json(tfile, payload)
+    except (OSError, ValueError, sqlite3.Error, PipelineClaimLockTimeout) as exc:
+        return json.dumps({"status": "error", "error": str(exc)})
     return json.dumps(
         {"status": "ok", "task_file": str(tfile), "phase": phase}, indent=2
     )
@@ -686,6 +709,7 @@ def _publish_locked(
                 return result.model_dump_json(indent=2)
         result, config = _split_config_from_result(incoming)
         try:
+            guard_workflow(project_root, pdir, phase)
             if config:
                 # AI: Only the checks phase consumes typed gate options. Other
                 # phases can carry opaque legacy config that must replay exactly.
@@ -739,6 +763,7 @@ def op_mark_running(
             from cortex.experience.workflow_recovery import check_retry
 
             worker = Worker.model_validate_json(data or "{}")
+            guard_workflow(project_root, pdir, phase)
             check_retry(project_root, pdir, phase, worker)
             if worker.create_path:
                 worker.verify_output(project_root.resolve())
@@ -768,73 +793,6 @@ def _mark_running(
             "result_file": str(rfile),
             "pipeline_state": state,
         },
-        indent=2,
-    )
-
-
-def _phase_status_from_result_file(rfile: Path) -> PhaseStatus:
-    try:
-        parsed: object = json.loads(rfile.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return PhaseStatus.FAILED
-    if not isinstance(parsed, dict):
-        return PhaseStatus.FAILED
-    payload = cast(dict[str, object], parsed)
-    try:
-        if payload.get("phase_status") == PhaseStatus.PENDING:
-            return PhaseStatus.PENDING
-        status = phase_outcome(payload.get("status"))
-        projected = phase_outcome(payload.get("phase_status", status))
-    except ValueError:
-        return PhaseStatus.FAILED
-    # AI: an explicit non-success always wins over a legacy inferred completion.
-    return projected if status is PhaseStatus.COMPLETED else status
-
-
-def _collect_phase_names_for_status(pdir: Path) -> set[str]:
-    phase_names: set[str] = set()
-    for task_file in pdir.glob("*-task.json"):
-        phase_names.add(task_file.name.removesuffix("-task.json"))
-    for result_file in pdir.glob("*-result.json"):
-        phase_names.add(result_file.name.removesuffix("-result.json"))
-    sfile = state_path(pdir)
-    if not sfile.exists():
-        return phase_names
-    state_obj = _load_pipeline_state_fallback(sfile)
-    if not isinstance(state_obj, dict):
-        return phase_names
-    phases_obj = cast(dict[str, object], state_obj).get("phases")
-    if isinstance(phases_obj, dict):
-        phase_names.update(
-            str(name) for name in cast(dict[str, object], phases_obj).keys()
-        )
-    return phase_names
-
-
-def _build_phase_statuses(pdir: Path, phase_names: set[str]) -> dict[str, str]:
-    statuses: dict[str, str] = {}
-    for phase in sorted(phase_names):
-        rfile = result_path(pdir, phase)
-        statuses[phase] = (
-            _phase_status_from_result_file(rfile).value
-            if rfile.exists()
-            else PhaseStatus.PENDING.value
-        )
-    return statuses
-
-
-def op_status(project_root: Path, pipeline: str) -> str:
-    """Return current phase-status map for resume-aware agents."""
-    pdir = pipeline_dir(project_root, pipeline)
-    if not pdir.exists():
-        return json.dumps(
-            {"status": "ok", "pipeline": pipeline, "phases": {}}, indent=2
-        )
-    phase_names = _collect_phase_names_for_status(pdir)
-    statuses = _build_phase_statuses(pdir, phase_names)
-
-    return json.dumps(
-        {"status": "ok", "pipeline": pipeline, "phases": statuses},
         indent=2,
     )
 
@@ -934,8 +892,9 @@ def op_clear(project_root: Path, pipeline: str, phase: str | None = None) -> str
         )
     try:
         with pipeline_claim_lock(pdir.with_name(f".{pdir.name}-publication")):
+            guard_workflow(project_root, pdir)
             return _clear_existing_pipeline(project_root, pdir, pipeline, phase)
-    except (OSError, PipelineClaimLockTimeout) as exc:
+    except (OSError, ValueError, sqlite3.Error, PipelineClaimLockTimeout) as exc:
         return json.dumps({"status": OperationStatus.ERROR.value, "error": str(exc)})
 
 
@@ -952,26 +911,27 @@ def _clear_existing_pipeline(
     )
 
 
-def op_snapshot(project_root: Path, paths: list[str]) -> str:
-    """Snapshot provided file paths for current session."""
-    session_id = get_session_id(project_root)
-    cache = get_file_state_cache(session_id, project_root)
+def op_snapshot(project_root: Path, paths: list[str], pipeline: str) -> str:
+    """Start a file operation. Only write_owned can supply its verified results."""
+    session_id = get_session_id(project_root, pipeline=pipeline)
+    cache = get_file_state_cache(session_id, project_root, pipeline)
     snapshot_id = cache.snapshot([Path(path) for path in paths])
     return json.dumps(
-        {"status": "ok", "snapshot_id": snapshot_id, "session_id": session_id},
-        indent=2,
+        {"status": "ok", "snapshot_id": snapshot_id, "session_id": session_id}
     )
 
 
-def op_rollback(project_root: Path, snapshot_id: str) -> str:
-    """Restore files from a session snapshot."""
-    cache = get_file_state_cache(get_session_id(project_root), project_root)
-    restored = cache.restore(snapshot_id)
-    return json.dumps(
-        {
-            "status": "ok",
-            "snapshot_id": snapshot_id,
-            "restored": [str(p) for p in restored],
-        },
-        indent=2,
-    )
+def op_rollback(
+    project_root: Path, snapshot_id: str, pipeline: str, *, preview: bool = False
+) -> str:
+    """Never infer ownership from a path list or a supplied after-image."""
+    try:
+        session_id = require_bound_session(project_root)
+        cache = get_file_state_cache(session_id, project_root, pipeline)
+        if preview:
+            return inspect_rollback(
+                cache.load(snapshot_id), preview=True
+            ).model_dump_json()
+        return restore_snapshot(cache, snapshot_id).model_dump_json()
+    except (OSError, ValueError, PipelineClaimLockTimeout) as exc:
+        return json.dumps({"status": "error", "error": str(exc)})

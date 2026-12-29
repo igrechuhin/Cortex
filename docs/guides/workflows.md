@@ -131,6 +131,62 @@ selection and two remaining retries. This returns a continuation decision.
 Starting the next attempt is a separate action. If refused, read `reason`
 and reconcile the reported problem before proceeding.
 
+### Wait for an operator decision
+
+A workflow can pause after a completed step. Send `pipeline_handoff` with
+`operation="decision"` and the current pipeline. For example, after selecting
+scope `example` in Implement, use this data with the execution ID from `init`.
+
+```json
+{
+  "command": "wait",
+  "run_id": "<execution ID>",
+  "action": "review",
+  "scope": "example",
+  "approve_phase": "review",
+  "revision_phase": "code",
+  "inputs": {
+    "materials": ["candidate.md"],
+    "expires_at": "2099-01-01T00:00:00Z"
+  }
+}
+```
+
+Choose a real expiry and two unpublished phases. The server binds the selected
+plan, scope, attempt, execution inputs and route to the request. For a child
+gate, include `parent_run_id` and `parent_phase` from a different pipeline
+owned by the same session. The parent stays paused during child revisions.
+Use `operation="preview"` with `{"wait": <the same request>}` to check the
+route without claiming a run or creating a decision.
+
+Wait starts only after workers have stopped. The checkpoint and request
+commit together. No worker lease remains held by the pause. A pause freezes
+active timeout and retry budgets. Absolute deadlines, file, dependency,
+authority and candidate checks stay in force. Use `inspect` and `timeline`
+by execution ID for passive recovery. They retain the request identity
+and omit private comments. Ordinary result writes cannot release a gate.
+
+Pass the returned `subject` and `request_id` with `command="submit"` to
+import a protected host response as described in the
+[MCP reference](../api/tools.md). Then send `command="continue"`, `run_id`
+and `request_id` on the original pipeline. The server reclaims the exact run,
+rechecks its evidence and records the chosen branch with the single-use
+receipt in one transaction. Only a response with `dispatched=true` starts
+the selected handler. Repeating a call reconciles the record without
+issuing a second dispatch. The handoff never publishes an external effect.
+
+| State | Next action |
+| --- | --- |
+| `waiting_for_decision` | Leave pending or replace stale review evidence with `command="replace"` and the same IDs. Supply matching `inputs` with a new expiry if needed. The replacement retains the round. |
+| `pending` after approval | Run only `next_phase` under its existing permissions. Reconcile interrupted effects with the normal recovery checks. |
+| `revision_requested` | The authenticated revision handler receives any private feedback once. Publish its result and use `command="resubmit"` with the same IDs for a new ID and round. |
+| `rejected` | The branch ends. Rejection performs no publication or rollback. |
+
+If a reply was lost, inspect the gate and reconcile any missing effect
+evidence before proceeding. A separate `rerun` needs its own authorization
+and starts without the prior review. Commit, push and deployment still
+require independent permission.
+
 ### Start a fresh run
 
 Use `grant = {"run_id":"<returned run_id>","scope":"new","approval_id":"grant"}`.

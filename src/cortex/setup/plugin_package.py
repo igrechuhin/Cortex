@@ -8,14 +8,9 @@ import shutil
 from pathlib import Path
 from zipfile import ZipFile
 
+from cortex.core.workflow_entries import PACKAGE_ENV
+from cortex.core.workflow_entries import WORKFLOWS as WORKFLOWS
 from cortex.setup.uv_launch import UvLaunchDirectories, launch_directories
-
-WORKFLOWS = {
-    "plan": "plan.md",
-    "do": "do-loop.md",
-    "review": "review.md",
-    "commit": "commit.md",
-}
 
 
 def _json(path: Path, value: dict[str, object]) -> None:
@@ -36,11 +31,11 @@ def _wheel_version(wheel: Path) -> str:
     )
 
 
-def _skills(root: Path, synapse: Path) -> None:
+def skill_files(synapse: Path) -> dict[str, bytes]:
+    """Render from trusted source rather than from copies under the plugin."""
+    files: dict[str, bytes] = {}
     for name, filename in WORKFLOWS.items():
         source = (synapse / "prompts" / filename).read_text(encoding="utf-8")
-        target = root / "skills" / name / "SKILL.md"
-        target.parent.mkdir(parents=True)
         header = (
             f"---\nname: {name}\ndescription: Explicit Cortex {name} workflow\n"
             "disable-model-invocation: true\n---\n\n"
@@ -51,10 +46,20 @@ def _skills(root: Path, synapse: Path) -> None:
             "Project Git/state paths remain in the workspace; submodule steps apply "
             "only to an actual project-owned Synapse Git submodule. "
             "Use canonical Markdown when host-specific Workflow tools are unavailable. "
+            "For a tracked run, report additional child procedures, rules, templates, "
+            "scripts and other inputs, including indirect reads. Before dependent "
+            "work call pipeline_handoff(operation='load_dependencies') on the active "
+            "pipeline with data={run_id, dependencies:[{origin, path, digest}]}. "
+            "Use the execution ID from init and paths relative to package, project "
+            "or the run's artifacts directory (origin 'artifact'). Supply the SHA-256 "
+            "of the bytes read or compare the returned digest before use. If the host "
+            "uses a cached copy, verify this skill and its canonical prompt too. "
+            "Stop on missing evidence, failed registration or a mismatch. "
             "Discovery is not authorization: commit and push each require explicit "
             "user authorization for that action, even if the procedure says otherwise.\n\n"
         )
-        _ = target.write_text(header + source, encoding="utf-8")
+        files[f"skills/{name}/SKILL.md"] = (header + source).encode()
+    return files
 
 
 def _precompact_hook(host: str) -> dict[str, object]:
@@ -107,6 +112,11 @@ def _hooks(
     }
 
 
+def workflow_package_reference(root: Path, host: str) -> str:
+    # AI: Claude expands the installed plugin root. Codex requires a fixed URI.
+    return "${CLAUDE_PLUGIN_ROOT}" if host == "claude" else root.resolve().as_uri()
+
+
 def _mcp_server(
     root: Path, host: str, wheel: Path, uv_directories: UvLaunchDirectories | None
 ) -> dict[str, object]:
@@ -124,27 +134,26 @@ def _mcp_server(
         ],
         "env": {
             "CORTEX_NATIVE_WORKFLOWS": "1",
+            PACKAGE_ENV: workflow_package_reference(root, host),
             **(uv_directories.environment() if uv_directories else {}),
         },
     }
 
 
-def _manifest(
+def manifest_files(
     root: Path,
     host: str,
     wheel: Path,
     version: str,
     uv_directories: UvLaunchDirectories | None,
-) -> None:
+) -> dict[str, dict[str, object]]:
     identity: dict[str, object] = {
         "name": "cortex",
         "version": version,
         "description": "Canonical Cortex workflows and bounded session handoffs",
         "author": {"name": "Cortex"},
     }
-    if host == "claude":
-        _json(root / ".claude-plugin/plugin.json", identity)
-    else:
+    if host == "codex":
         identity.update(
             {
                 "skills": "./skills/",
@@ -152,15 +161,16 @@ def _manifest(
                 "mcpServers": "./.mcp.json",
             }
         )
-        _json(root / ".codex-plugin/plugin.json", identity)
-    _json(
-        root / ".mcp.json",
-        {"mcpServers": {"cortex": _mcp_server(root, host, wheel, uv_directories)}},
-    )
-    _json(root / "hooks/hooks.json", _hooks(root, host, wheel, uv_directories))
+    return {
+        f".{host}-plugin/plugin.json": identity,
+        ".mcp.json": {
+            "mcpServers": {"cortex": _mcp_server(root, host, wheel, uv_directories)}
+        },
+        "hooks/hooks.json": _hooks(root, host, wheel, uv_directories),
+    }
 
 
-def _marketplace(output: Path, host: str) -> None:
+def marketplace_file(host: str) -> tuple[str, dict[str, object]]:
     entry: dict[str, object] = {"name": "cortex", "source": "./plugins/cortex"}
     if host == "codex":
         entry.update(
@@ -173,7 +183,7 @@ def _marketplace(output: Path, host: str) -> None:
     catalog: dict[str, object] = {"name": "cortex-local", "plugins": [entry]}
     if host == "claude":
         catalog["owner"] = {"name": "Cortex"}
-    _json(output / directory / "marketplace.json", catalog)
+    return f"{directory}/marketplace.json", catalog
 
 
 def _assembly_report_template(synapse: Path, docs: Path, output: Path) -> Path:
@@ -186,6 +196,12 @@ def _assembly_report_template(synapse: Path, docs: Path, output: Path) -> Path:
     if output.exists():
         raise FileExistsError(f"Build into a new directory: {output}")
     return report_template
+
+
+def _write_skills(root: Path, synapse: Path) -> None:
+    for name, body in skill_files(synapse).items():
+        (root / name).parent.mkdir(parents=True)
+        _ = (root / name).write_bytes(body)
 
 
 def assemble(
@@ -213,9 +229,12 @@ def assemble(
         )
         (root / "docs/guides").mkdir(parents=True)
         _ = shutil.copy2(report_template, root / "docs/guides" / report_template.name)
-        _skills(root, synapse)
-        _manifest(root, host, wheel, version, uv_directories)
-        _marketplace(output / host, host)
+        _write_skills(root, synapse)
+        manifests = manifest_files(root, host, wheel, version, uv_directories)
+        for name, value in manifests.items():
+            _json(root / name, value)
+        catalog, data = marketplace_file(host)
+        _json(output / host / catalog, data)
 
 
 def main() -> None:

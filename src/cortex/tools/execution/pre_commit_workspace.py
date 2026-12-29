@@ -239,6 +239,18 @@ def _claim_record(root: Path, request_id: str) -> WorkspaceLease:
 
 
 @contextmanager
+def idle_workspace(root: Path) -> Iterator[None]:
+    """Serialize a workflow checkpoint with worker startup without taking its lease."""
+    fd = _open_locked_fd(root)
+    try:
+        if _record_occupied(root, _read_record(root)):
+            raise WorkspaceBusy("Unresolved worker")
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def workspace_lease(root: Path, request_id: str) -> Iterator[None]:
     """Atomically inspect, replace and hold a lease until spawn transfers it."""
     root = root.resolve()

@@ -182,7 +182,7 @@ class TestSnapshotRollback:
         assert isinstance(result["snapshot_id"], str)
         assert result["snapshot_id"]
 
-    async def test_rollback_operation(
+    async def test_rollback_refuses_external_editor_change(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         patch_pipeline_handoff_project_root(monkeypatch, tmp_path)
@@ -205,10 +205,9 @@ class TestSnapshotRollback:
             )
         )
 
-        assert rollback["status"] == "ok"
-        assert rollback["snapshot_id"] == snapshot["snapshot_id"]
-        assert rollback["restored"] == [str(target)]
-        assert target.read_text(encoding="utf-8") == "before"
+        assert rollback["status"] == "error"
+        assert "No verified workflow changes" in rollback["error"]
+        assert target.read_text(encoding="utf-8") == "after"
 
     async def test_snapshot_without_paths_returns_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

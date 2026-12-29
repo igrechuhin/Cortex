@@ -21,6 +21,9 @@ class AttemptState(StrEnum):
     INTERRUPTED = "interrupted"
     COMPLETED = "completed"
     FAILED = "failed"
+    WAITING = PhaseStatus.WAITING
+    REVISION = PhaseStatus.REVISION
+    REJECTED = PhaseStatus.REJECTED
 
 
 class Worker(BaseModel):

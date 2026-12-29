@@ -85,11 +85,11 @@ def test_append_agent_log_mutates_result_on_failure() -> None:
 
 def test_emit_pipeline_handoff_log_skips_unknown_op() -> None:
     with patch("cortex.tools.logging.instrumentation.emit") as mock_emit:
-        emit_pipeline_handoff_log("unknown", "p", "x")
+        _ = emit_pipeline_handoff_log("unknown", "p", "x", "{}")
     mock_emit.assert_not_called()
 
 
 def test_emit_pipeline_handoff_log_writes() -> None:
     with patch("cortex.tools.logging.instrumentation.emit") as mock_emit:
-        emit_pipeline_handoff_log("write", "implement", "select")
+        _ = emit_pipeline_handoff_log("write", "implement", "select", "{}")
     mock_emit.assert_called_once()

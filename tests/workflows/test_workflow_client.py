@@ -9,6 +9,8 @@ from mcp import ClientSession
 from mcp.types import ReadResourceResult, TextResourceContents
 
 from cortex.discovery.published_inventory import published_tool_names
+from cortex.setup.plugin_inventory import PluginHost
+from cortex.setup.plugin_verification import PluginVerdict, verify_server
 from cortex.tools.session.connection_health import health_check
 from cortex.tools.session.connection_models import MCPHealthCheckResponse
 from cortex.tools.session.readiness_capabilities import Capabilities
@@ -189,3 +191,70 @@ async def test_checked_start_over_local_stdio(tmp_path: Path) -> None:
         )
         # BELIEF: a successful init creates the session returned by read.
         assert current["session_id"] == "identity-smoke"
+
+
+@pytest.mark.parametrize(
+    ("fault", "expected"),
+    [
+        ("legacy", "Unknown runtime capabilities"),
+        ("build", "Incompatible build"),
+        ("unknown", "Unknown build"),
+        ("operation", "Missing handoff operation preview"),
+        ("contract", "Unknown phase contract commit/candidate"),
+        ("plan", "Missing plan operation enrich"),
+        ("tool", "Missing tool session"),
+        ("transport", "Unhealthy Cortex transport"),
+        ("malformed", "Unknown Cortex health"),
+        ("ok", ""),
+    ],
+)
+async def test_plugin_verification_is_passive_and_bounded(
+    server_health: MCPHealthCheckResponse, fault: str, expected: str
+) -> None:
+    runtime = server_health.runtime
+    assert runtime and runtime.build and runtime.surface.tools and server_health.health
+    result = PluginVerdict(
+        host=PluginHost.CODEX,
+        revision="a" * 40,
+        synapse_revision="b" * 40,
+        inventory="0" * 64,
+        expected_build=runtime.build,
+        launch=True,
+        package=True,
+    )
+    _alter_plugin_response(server_health, fault)
+    client = _respond(
+        "private-token" if fault == "malformed" else server_health.model_dump_json()
+    )
+
+    await verify_server(client, result)
+
+    client.read_resource.assert_awaited_once_with(HEALTH_URI)
+    client.call_tool.assert_not_called()
+    assert result.verified == (fault == "ok")
+    assert expected in (result.issue or "")
+    assert len(result.issue or "") <= 240
+    assert "private-token" not in result.model_dump_json()
+
+
+def _alter_plugin_response(response: MCPHealthCheckResponse, fault: str) -> None:
+    runtime = response.runtime
+    assert runtime and runtime.surface.tools and response.health
+    if fault == "legacy":
+        response.runtime = None
+    if fault == "build":
+        runtime.build = "a" * 64
+    if fault == "unknown":
+        runtime.build = None
+    if fault == "operation":
+        runtime.surface.handoff.remove("preview")
+    if fault == "contract":
+        del runtime.surface.phases["commit/candidate"]
+    if fault == "plan":
+        runtime.surface.plan.remove("enrich")
+    if fault == "transport":
+        response.health.healthy = False
+    if fault == "tool":
+        runtime.surface.tools.remove("session")
+        runtime.surface.tools.append("same-count")
+    runtime.fingerprint = runtime.surface.fingerprint()

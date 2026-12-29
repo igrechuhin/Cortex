@@ -12,7 +12,7 @@ From a Cortex checkout with Synapse initialized:
 uv build --wheel
 uv run python -m cortex.setup.plugin_package \
   --synapse .cortex/synapse --docs docs \
-  --wheel dist/cortex-0.2.0-py3-none-any.whl \
+  --wheel dist/cortex-1.2.0-py3-none-any.whl \
   --output /absolute/path/to/new-cortex-packages
 ```
 
@@ -62,6 +62,168 @@ entry-point experiment is separate from proof of the unpublished local wheel.
 Initialize Cortex memory in each target workspace with the
 existing Cortex setup workflow before expecting lifecycle persistence. Packages
 supply read-only procedures, not a replacement project configuration.
+
+## Verify a distribution
+
+Use the original assembly wheel and source checkout as trusted inputs. Keep the
+Synapse submodule at its recorded revision. Run this command before installing
+or promoting a candidate. Supply the original pair of uv directory flags if the
+assembler used them.
+
+```sh
+uv run python -m cortex.setup.plugin_verification \
+  --source . --wheel dist/cortex-1.2.0-py3-none-any.whl \
+  --output /absolute/path/to/new-cortex-packages
+```
+
+The verifier compares the source and wheel contents and checks each declared
+workflow against a client scenario. It checks both catalog entries, manifests,
+hooks, skills, Synapse assets and report templates. It resolves the actual
+startup and MCP wheel references separately, including escaped absolute URIs.
+The probe starts the generated MCP command in a temporary workspace with its
+own home, host settings and uv storage. The probe uses the same workflow package
+reference as the host. Claude expands the installed root even when its wheel
+uses an absolute URI. Codex retains the original marketplace URI.
+Resolving dependencies may require
+network access. The probe reads connection health before any workflow write.
+Startup hook text is checked without executing the shell command.
+
+The command exits zero only when every requested host passes. Each JSON verdict
+reports the source and Synapse revisions, inventory fingerprint, expected and
+observed build digests, package and launch checks, health and compatibility.
+A healthy older server can still lack the required operations or phase contracts.
+On any missing or mismatched evidence, keep the current installation, inspect the
+reported component, rebuild from the intended inputs and repeat verification.
+
+To check an installed copy independently, retain the original marketplace as
+`--output` and add `--host codex --installed /absolute/path/to/cached/cortex`
+or `--host claude --installed /absolute/path/to/cached/cortex`. Supply the
+plugin root containing `.mcp.json`. An absolute URI can still point outside
+that copy. The check leaves the installation and host configuration untouched.
+It does not grant trust or change an already running session.
+
+For programmatic use, capture `PluginInventory.capture(source, wheel, directories)`
+before assembly. Await `verify_distribution(inventory, output)` from
+`cortex.setup.plugin_verification` and require both host verdicts to be
+`verified`. Use `initial_verdict` and `verify_server` to check an existing
+initialized session against the same inventory. The ordinary Cortex test gate
+exercises the inventory, independent failure cases and both generated servers.
+
+## Automatic Git updates
+
+This optional POSIX setup binds one private installation to an existing
+Cortex checkout. Start in that checkout on `main` with the canonical
+`https://github.com/igrechuhin/Cortex` origin and its pinned Synapse
+submodule. Keep the checkout's development environment ready for
+`make check`. Use the original **marketplace output** containing both
+working host packages. Keep the old marketplace for recovery.
+
+Build a bootstrap wheel containing the updater once. Set `source`, `original`
+and `home` to your own absolute paths. Choose a new private directory for
+`home` outside every project and plugin cache. Its parent must already exist.
+
+```sh
+source=/absolute/path/to/Cortex
+original=/absolute/path/to/working-marketplaces
+home="$HOME/.local/share/cortex-managed"
+cd "$source"
+uv build --wheel --out-dir "$source/dist"
+bootstrap="$source/dist/cortex-1.2.0-py3-none-any.whl"
+uv run python -m cortex.setup.updates --home "$home" setup \
+  --source "$source" --package "$original" --bootstrap "$bootstrap"
+```
+
+Use the wheel filename printed by the build. Setup checks the original
+generated launch references and settings, retains the working wheel and
+writes fresh marketplaces under `$home/marketplaces/{claude,codex}`. It
+also accepts the preceding fixed launcher when its only missing setting is
+`CORTEX_WORKFLOW_PACKAGE`. Managed Claude launches use the installed plugin
+root and Codex launches use the managed marketplace URI. Setup preserves
+the original package for comparison. Changes to static assets still require
+review. Custom launcher changes or inconsistent wheel and uv settings
+prevent enrollment.
+No host configuration or cache is edited. Use the marketplace replacement
+and installation instructions below for **both hosts** with these new paths.
+Review hooks through the host, then reconnect. Until the new registration
+actually runs, older pinned commands continue using their original wheel.
+
+Each managed MCP launch can schedule one detached update. It uses the bound
+checkout regardless of the current workspace. Checks are normally 15 minutes
+apart. A failure retries on a later launch after one minute, doubling up to
+one hour. Each noninteractive Git operation has a 15-second deadline.
+Checks compare the exact remote `refs/heads/main` commit even if the package
+version stays the same. A busy checkout, local edits, staged or untracked
+files, local commits ahead, divergence, an unexpected branch or remote, or a
+moving target defers the update. No branch switch or automatic stash occurs.
+A clean update advances by fast-forward, runs local checks and builds a
+fresh wheel. Both distributions must pass asset and live MCP verification.
+
+### Review changed pins and host packages
+
+A changed Synapse pin stops the updater before the merge. A change to
+cached assets, hooks or launcher policy stops it after assembly. In both
+cases the working wheel stays active and there is no pending launch. The
+status command shows the actual checkout, target, request ID, digest,
+previous and proposed values, affected host components and required action.
+Only enrolled installations whose bootstrap contains this review support
+can run the new flow.
+
+1. Find the matching `managed_update` request in the source project's
+   [operator queue](../api/tools.md). Check the installation, target and
+   change details against the retained evidence. Use the queue's
+   `respond` command to import the independently attested answer.
+2. For a pin change, review the submodule independently. Bring the clean
+   checkout and Synapse to the exact reviewed revisions yourself. The
+   updater never checks out a different submodule. Assembly may then
+   produce a separate request for changed host assets.
+3. For a host change, inspect the sealed wheel and both host packages.
+   Locate the candidate directory using the parent of
+   `review.proposal.candidate.wheel` in the private `installation.json`.
+   Use its `managed/claude` and `managed/codex` marketplaces with the
+   documented host interfaces below. Verify trust and reinstall on both
+   hosts. The updater prepares these files without changing host settings,
+   installing them or accepting hooks.
+4. Have the administrator verify the completed actions independently.
+   The protected JSON array at `/etc/cortex-update-prerequisites.json`
+   uses the same ownership requirements as the decision policy. Each
+   record requires canonical absolute `project_root` and `installation`
+   paths, `request_digest`, timezone-aware `expires_at` and the exact
+   `reviewed_pin`. For a host change it also needs the matching
+   `managed_policy` digest and both `trusted` and `reinstalled` arrays,
+   each containing `claude` and `codex`. Leave the evidence in place
+   until promotion. A decision alone cannot grant these permissions.
+
+Leave a review pending to defer it. The normal 15-minute checks observe
+the remote ref without fetching or assembling the same waiting package.
+A request expires after 30 days. New targets or changes to reviewed
+material invalidate prior answers. A rejection or revision request keeps
+the current release active until the subject changes. Pause stops checks
+and promotion. Resolve missing evidence and resume to retry safely.
+
+### Verify promotion and recovery
+
+The next managed connection checks the actual responding server before
+promoting the shared launch target. Existing processes retain their loaded
+build. A failed or interrupted startup restores the last verified package.
+A failed build retries even when the local checkout already advanced.
+Recovery leaves Git history unchanged. Keep the bootstrap wheel and the
+installation directory in place. To return to fixed launchers, pause checks
+and reinstall the original marketplaces through each host.
+
+```sh
+uv tool run --from "$home/$(basename "$bootstrap")" python -I -m cortex.setup.updates --home "$home" status
+uv tool run --from "$home/$(basename "$bootstrap")" python -I -m cortex.setup.updates --home "$home" pause
+uv tool run --from "$home/$(basename "$bootstrap")" python -I -m cortex.setup.updates --home "$home" resume
+```
+
+Pause suppresses new checks and promotion without stopping live sessions.
+Resume allows the next eligible launch to check again. The status command
+and the managed server's `cortex://health/connection` resource show active,
+available, checked-out, pending and previous revisions, the last outcome
+or deferral reason, pause state and the next eligible check time in Unix
+seconds. Unknown fixed-wheel revisions remain null. The runtime revision
+reports what this connection loaded, which can differ from the current
+installation after a later promotion.
 
 ## Install and discover
 

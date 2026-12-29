@@ -29,17 +29,21 @@ class RerunRequest(BaseModel):
     workflow: WorkflowOptions = Field(default_factory=WorkflowOptions)
 
 
-class _Approval(RerunRequest):
+class RerunApproval(RerunRequest):
     project_root: str
     pipeline: str
     expires_at: datetime
 
 
+def read_rerun_approvals() -> list[RerunApproval]:
+    return TypeAdapter(list[RerunApproval]).validate_json(
+        read_administrator_policy(_POLICY)
+    )
+
+
 def _authorize(root: Path, pipeline: str, request: RerunRequest) -> None:
     try:
-        rows = TypeAdapter(list[_Approval]).validate_json(
-            read_administrator_policy(_POLICY)
-        )
+        rows = read_rerun_approvals()
     except (ValueError, OSError) as exc:
         raise PermissionError("Missing trusted rerun authorization") from exc
     exact = [item for item in rows if item.approval_id == request.approval_id]

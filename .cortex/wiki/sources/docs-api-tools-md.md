@@ -15,6 +15,27 @@ MCP client name from the active request session. The existing trusted prefixes a
 `cortex`, `codex`, and `claude`; callers without an accepted identity do not see
 those tools. This client-name filter is not credential-based authentication.
 
+### Output and progress ownership
+
+Only the MCP SDK transport writes protocol frames to stdout in server mode.
+`cortex.main` starts the server and `cortex.bridge` forwards SDK messages.
+Child process output stays in captured pipes. Python logging uses stderr.
+
+| Producer | Consumer and channel |
+| --- | --- |
+| Session dispatch, pipeline handoff and quality gate | `core.progress_types.report_structured_progress` serializes typed events into the MCP progress message. `core.context_logging.report_progress_safe` also carries numeric heartbeats from stability, progress and Markdown helpers. |
+| Client diagnostics | `core.context_logging.log_client` sends MCP log notifications or falls back to Python logging without a context. |
+| Handoff and gate summaries | `tools.logging.instrumentation` adapts events for the CLI. `tools.logging.logger` writes JSON lines to stderr and formats agent tables. Compare event fields in delivery order, independent of table text. |
+| Workflow history and gate fitness | `experience.recorder` and `experience.gate_hook` persist decisions independently of progress delivery. Only the returned result and stored evidence determine the outcome. |
+
+Standalone stdout belongs to the `main` functions in `cli.preflight`,
+`health_check.__main__` and `setup.plugin_verification`, the startup hook
+`setup.plugin_start.main`, `setup.updates.__main__.update_cli`,
+`tools.files.markdown_lint_core.run_markdown_lint_cli` and the benchmark
+runner's `run_all`, `save_results` and `generate_markdown_report` methods.
+Keep CLI and terminal renderer imports out of core, services, tool logic
+and experience recording.
+
 ### Tools vs Resources (naming and when to use which)
 
 Cortex follows MCP semantics: **Resources** are GET-like (read-only, load data into context); **Tools** are POST-like (side effects, e.g. write, update, run).
@@ -307,21 +328,111 @@ Neither preview creates a run, changes the index, initiates checks or grants
 permission. Selection and verification run again when requested. Commit
 and publication each require separate approval.
 
+### Preview and recover workflow file edits
+
+Call `pipeline_handoff(operation="snapshot", pipeline="implement", paths=["src/example.py"])`
+before a workflow edit. Keep the returned `snapshot_id` and `session_id`.
+Use up to 64 distinct project files with existing parents, at most 4 MiB
+per file and 16 MiB per set of original or resulting bytes. Links, special
+files, session storage, nested repositories and ambiguous paths are refused.
+
+A snapshot records original bytes, regular file permissions and absence.
+The workflow performing the edit must use the session writer, for example
+`get_file_state_cache(session_id, root, "implement").write_owned(snapshot_id, Path("src/example.py"), new_bytes)`.
+Pass `None` for removal. Use one write per changed path. The writer checks
+the original image, performs the change and verifies the resulting file.
+A plain editor write or a caller-supplied hash cannot establish ownership.
+There is no general file write operation on the handoff tool.
+
+| Call with the original pipeline and session | Result |
+| --- | --- |
+| `pipeline_handoff(operation="preview", pipeline="implement", snapshot_id=snapshot_id)` | Read-only `actions` map and `conflicts`. Actions are `create`, `replace`, `remove`, `skip` or `restored`. Pass the ID explicitly without other data. |
+| `pipeline_handoff(operation="rollback", pipeline="implement", snapshot_id=snapshot_id)` | Rechecks the full set and returns newly restored paths in `restored`. An unchanged retry returns an empty list. |
+
+A preflight `conflict` leaves every target untouched. Checks include paths,
+file identities, bytes, permissions and the project root. In Git projects
+the named branch and affected index entries must match. History must descend
+from the recorded revision with no intervening changes to the listed paths,
+even if reverted. Unrelated commits and staged changes can remain. Rollback
+never updates Git history or the index.
+
+An `error` can indicate missing, corrupt, foreign, legacy or unowned evidence.
+Keep those files for manual review. If interrupted during restoration, some
+paths may already be restored. Preview the same ID before retrying in the
+owning session. The journal records each intended replacement before writing
+and verifies its result on retry. A competing edit stops recovery at that
+path. Preserve it for manual reconciliation. Finish recovery before session
+deregistration removes the session snapshots.
+
 ### Recover a workflow run
 
 `pipeline_handoff(operation="init", pipeline="implement")` returns a connection
 `session_id` and a distinct execution `run_id`. A repeated initialization
-keeps both IDs and the original deadline. The server fingerprints the phase
-contracts, active workflow schema and its parents, and the matching workflow
-and prompt in Synapse. For packaged workflows, point `CORTEX_WORKFLOW_ROOT`
-at the loaded prompt directory. Declare additional prompt dependencies in
-`workflow.prompt_sources` relative to that directory. An explicitly configured
-directory must supply the matching workflow or prompt. Declare loaded project
-dependencies and limits when starting,
-for example `data={"workflow":{"sources":["guide.md"],"retry_limit":2,"timeout_seconds":300}}`.
-The default allowance is three retries per phase and a four-hour deadline.
-Recording stores paths, fingerprints, control decisions and evidence references
-in the local experience database. Missing identity or evidence prevents resume.
+keeps both IDs and the original deadline. The default allowance is three
+retries per phase and four hours. Cortex records paths, resolved targets,
+origins and SHA-256 digests in the local experience database. It keeps file
+bodies out of the dependency record.
+
+#### Record workflow inputs
+
+Preview and initialization use the same resolver. Cortex tracks phase contracts,
+the active workflow schema and its inherited schemas. The selected plan is
+bound when selection completes. Entry selection depends on the host.
+
+- Generated plugins pin the rendered skill and its canonical packaged prompt.
+  Native Do uses `do-loop.md` and Commit uses `commit.md`. The launcher sets
+  `CORTEX_WORKFLOW_PACKAGE` to the Claude plugin root or the Codex marketplace
+  package URI. Keep that directory available. A host using a separate cached
+  copy must verify its files against the package or configure the server with
+  the actual installed root. Missing native roots prevent continuation.
+- For source workflows, set `workflow.entry` to `source` for the matching Markdown
+  entry or `script` for its workflow script. For example, Do selects `do.md` or
+  `do.wf.js`. Existing hosts without a selector track both when present.
+  `CORTEX_WORKFLOW_ROOT` selects the source prompt directory and requires a
+  matching entry. A bare handoff can still use the server phase contracts.
+- Declare known project files in `workflow.sources` and additional prompt files
+  in `workflow.prompt_sources`, relative to the project and prompt directory
+  respectively. For example, send
+  `data={"workflow":{"sources":["guide.md"],"retry_limit":2,"timeout_seconds":300}}`.
+  Pass the same options to preview and init.
+
+Cortex cannot observe independent host reads. Report each required child
+procedure, rule, template or script, including indirect loads. For known
+inputs use `workflow.dependencies` on preview and init. For later loads,
+call `pipeline_handoff(operation="load_dependencies", pipeline="implement", data=...)`
+with the active execution ID and a tree like this one.
+
+```json
+{
+  "run_id": "0123456789abcdef0123456789abcdef",
+  "dependencies": [
+    {
+      "origin": "package",
+      "path": "synapse/prompts/child.md",
+      "children": [
+        {"origin": "project", "path": "rules/check.md"},
+        {"origin": "artifact", "path": "report.md"}
+      ]
+    }
+  ]
+}
+```
+
+Use canonical relative paths under the configured package, project, or
+`artifacts/` in the current `pipeline_dir`. Artifacts require an active run.
+Include `digest` with the lowercase SHA-256 of bytes already read or compare
+the returned digest against the bytes before using them. Require an `ok`
+response and matching evidence before dependent work. Stop on missing or
+conflicting evidence. Cortex records only reported reads and never executes
+references. Each file is limited to 4 MiB. A report allows 128 nodes and eight
+levels. Repeated paths with the same origin count once toward the 128 distinct
+reported files per run. Cycles, escapes and changed link targets are refused.
+
+#### Resume or inspect
+
+A pending dependency write or legacy run without load evidence prevents
+continuation. A missing package or changed input leaves the recorded timeline
+available for inspection. Registration grants no permission to repeat a step.
 
 - `inspect` with `data={"run_id":"…"}` reads a run without claiming ownership,
   executing work or sweeping expired sessions. It remains available after cleanup.
@@ -344,6 +455,129 @@ in the local experience database. Missing identity or evidence prevents resume.
   The new selection must match the authorized scope. Cortex records the
   selected plan when selection completes, including after a running marker.
   No approval or prior completion transfers to the new execution.
+
+### Request and consume an operator decision
+
+Use `pipeline_handoff(operation="decision", pipeline="implement", data=...)`.
+Supply the same pipeline and exact `subject` on every call. A request uses
+a canonical project identity and one generation per subject. For example,
+
+```json
+{
+  "command": "create",
+  "subject": {
+    "run_id": "release-run",
+    "step_id": "review",
+    "attempt_id": "first",
+    "action": "review-change",
+    "scope": "release-notes"
+  },
+  "inputs": {
+    "plan": "docs/release-plan.md",
+    "materials": ["docs/release-notes.md", "docs/new-file.md"],
+    "candidate": "staged",
+    "expires_at": "2030-01-01T00:00:00Z"
+  }
+}
+```
+
+Use canonical project-relative file names. A supplied plan must exist.
+Each file retains its canonical path, presence, identity, mode and content
+digest. Links are refused. The optional Git candidate `commit` captures HEAD.
+Use `staged` to include the index tree as well, required on the commit pipeline.
+The server returns a new `request_id`, round, generation, expiry and
+`request_digest` for the complete versioned request.
+
+For later calls, replace `inputs` with `request_id` and change `command`.
+
+| Command | Behavior |
+| --- | --- |
+| `status` | Inspect the stored state, verdict, reason and successor without retrieving private comments or receipts. |
+| `submit` | Import the one current, independently authenticated host response. A caller cannot specify an identity, verdict or verifier. |
+| `consume` | Recheck evidence, expiry and the entire attestation under a serialized database transaction. Only the winning call receives a receipt. |
+| `refresh` | Replace a pending, invalidated or stale answered request with a new ID in the same round. |
+| `revise` | After consuming a `revise` response, capture changed materials under a new ID in the next round. |
+| `feedback` | Return private feedback only to a matching authenticated reader with the feedback scope and current evidence. |
+
+Refresh and revision reuse the original inputs. To change expiry, include all
+the same inputs with a new `expires_at`. Superseded IDs remain in history.
+After a lost response, inspect status. A consumed answer cannot issue another
+receipt. No transition executes the reviewed work or supplies permission for
+holds, archives, reruns, commits, publication, deployment or host enrollment.
+
+#### Host attestation
+
+The host administrator authenticates the responder, checks their authority
+for the exact subject and verifies the reviewed files independently. The
+protected source is a JSON array at `/etc/cortex-operator-decisions.json`.
+Use a root-owned regular file under protected directories with no write access
+for Cortex and restrict read access to the service and trusted administrators.
+Cortex must run unprivileged. A workspace copy has no effect.
+
+Each attested answer has `project_root` (canonical absolute path), `request_id`,
+`request_digest`, `responder`, `kind` (`operator` or `system`), `verdict`
+(`approve`, `revise` or `reject`) and a timezone-aware `expires_at`. The
+administrator can revoke a response by removing the entry before consumption.
+The digest identifies the exact row in the project's runtime database table
+`decision_requests`. Review the stored `body`. Omit the top-level keys
+`workflow_binding` and `update` when their values are null. Keep all other
+nulls. Compare the SHA-256 of this JSON using sorted keys, ASCII escapes
+and compact separators. Neither a digest alone nor an editable database
+establishes authority.
+
+Optional `feedback` stays in the protected file. To permit private access,
+set `feedback_reader` to the authenticated client's three strings in order
+`[client_id, issuer, subject]`. The verified access token also needs
+`cortex:decisions:feedback`. A plain stdio client cannot read this text.
+Records and public status exclude comment bodies.
+
+### Inspect the operator queue
+
+Call `pipeline_handoff(operation="queue")` for the first page. Reads are passive.
+No project is visible by default. The protected, root-owned
+`/etc/cortex-decision-queue.json` registry contains a JSON array. Each grant has
+two canonical absolute paths, `server_root` for the server project and
+`project_root` for one visible project. The required `reader` is an authenticated
+`[client_id, issuer, subject]` triple. A grant with `reader: null` explicitly
+trusts local stdio clients of that server project. Authenticated readers need
+`cortex:queue:read`. For a given reader, use at most eight distinct project
+grants per server. The client cannot supply filesystem locations.
+
+| Fields in `data` | Result |
+| --- | --- |
+| `search`, optional `project` and `limit` | Case-insensitive search of action, source, scope and state in authorized projects only. Use an opaque project key from the list. |
+| Same fields plus the returned `cursor` | Next page in project, source and item order. Restart on `stale_cursor` after five minutes, a changed result set or a change in access. |
+| Exactly `project`, `item_id` and `revision` | One current summary. A changed revision or changed workflow evidence returns `stale`. Inaccessible or missing evidence can return `unavailable`. |
+
+The input limit is 4 KiB. Search accepts up to 128 characters. Pages default
+to 12 items and allow 1 through 24. Each project contributes up to 512 items
+per source. Check `limited` and `unavailable` before treating `count` as
+complete. Items include a stable ID, a revision, a redacted evidence reference,
+the review round and expiry where applicable, and a source-specific next action.
+Comments, approval IDs and hold reasons stay with the source.
+
+| Source | Operator action |
+| --- | --- |
+| `hold` | Review the plan hold with the administrator who controls it. |
+| `archive` | Check the archive or restore approval against a fresh plan preview. |
+| `rerun` | Check the host authorization and use the independent rerun operation. |
+| `refactoring` | Review the pending suggestion in its approval manager. |
+| `workflow` | Inspect the latest request generation. Import a verified response if permitted or follow the existing decision handler. |
+
+For `import_verified_answer`, call `pipeline_handoff(operation="decision")`
+on the item's `pipeline`. Send `command: "respond"` and copy exactly
+`project`, `item_id`, `request_id` and `revision` into `data`. Import requires
+`can_import: true` on the grant and, for authenticated clients, the additional
+`cortex:queue:import` scope. Only an independent host attestation supplies the
+answer. An import never consumes a decision or changes another source's policy.
+
+A suspended workflow's plan stays in `waiting_for_decision` on
+`plan(operation="graph")` until the handler resolves the wait. Dependency status
+and operator holds remain unchanged. Session startup, graph and Implement
+preview prefer eligible partial work, then the next independent registered
+plan. Narrow graph selection with `slug`, session startup with `plan_slug` or
+Implement preview with `data.plan_slug`. An ineligible named plan returns no
+substitute.
 
 ### Inspect a pipeline timeline
 

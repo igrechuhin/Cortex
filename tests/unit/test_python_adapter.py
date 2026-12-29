@@ -1,7 +1,14 @@
 """Tests for Python framework adapter."""
 
+# cspell:words waitpid WNOHANG
+
+import os
+import signal
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 from contextlib import chdir
 from pathlib import Path
 from typing import cast
@@ -10,8 +17,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from cortex.core.path_resolver import get_venv_bin_path
-from cortex.services.framework_adapters.base import TestResult
+from cortex.services.framework_adapters import python_adapter, python_test_process
 from cortex.services.framework_adapters.python_adapter import PythonAdapter
+from cortex.services.framework_adapters.python_test_cleanup import (
+    PytestTimeout,
+    cancel_pytest,
+)
+from cortex.services.framework_adapters.python_test_process import PytestDeadline
 
 
 class TestPythonAdapter:
@@ -28,7 +40,7 @@ class TestPythonAdapter:
         adapter = PythonAdapter()
         assert adapter.project_root == Path.cwd()
 
-    @patch("cortex.services.framework_adapters.python_adapter.subprocess.run")
+    @patch.object(python_adapter, "run_pytest")
     def test_run_tests_success(self, mock_run: MagicMock) -> None:
         """Test successful test execution."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -55,7 +67,7 @@ class TestPythonAdapter:
             assert "tests_passed" in result
             assert "tests_failed" in result
 
-    @patch("cortex.services.framework_adapters.python_adapter.subprocess.run")
+    @patch.object(python_adapter, "run_pytest")
     def test_run_tests_timeout(self, mock_run: MagicMock) -> None:
         """Test test execution timeout."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -169,7 +181,7 @@ class TestPythonAdapter:
             path = adapter.get_command("ruff")
             assert path == str(cwd_venv_bin / "ruff")
 
-    @patch("cortex.services.framework_adapters.python_adapter.subprocess.run")
+    @patch.object(python_adapter, "run_pytest")
     def test_run_tests_failure_populates_errors(self, mock_run: MagicMock) -> None:
         """run_tests populates errors when tests fail but coverage passes."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -203,9 +215,7 @@ class TestPythonAdapter:
             (venv_bin / "pytest").touch()
             (project_root / "tests").mkdir()
             adapter = PythonAdapter(str(project_root))
-            with patch(
-                "cortex.services.framework_adapters.python_adapter.subprocess.run"
-            ) as mock_run:
+            with patch.object(python_adapter, "run_pytest") as mock_run:
                 mock_run.return_value = MagicMock(
                     returncode=0,
                     stdout="",
@@ -263,131 +273,351 @@ class TestPythonAdapter:
         with (
             patch.object(adapter, "get_command", return_value="python3"),
             patch.object(adapter, "_has_pytest_xdist", return_value=True),
-            patch.object(adapter, "_execute_test_command") as execute,
+            patch.object(python_adapter, "run_pytest") as execute,
         ):
+            execute.return_value = subprocess.CompletedProcess([], 0, "", "")
             _ = adapter.run_tests()
 
         assert "-n" not in execute.call_args.args[0]
 
-    @patch(
-        "cortex.services.framework_adapters.python_adapter.PythonAdapter._has_pytest_xdist",
-        return_value=False,
-    )
-    @patch(
-        "cortex.services.framework_adapters.python_adapter.PythonAdapter._execute_test_command_streaming"
-    )
-    @patch(
-        "cortex.services.framework_adapters.python_adapter.PythonAdapter._collect_test_count"
-    )
     def test_run_tests_with_progress_callback_uses_real_test_counts(
-        self,
-        mock_collect: MagicMock,
-        mock_streaming: MagicMock,
-        _mock_xdist: MagicMock,
+        self, tmp_path: Path
     ) -> None:
-        """When progress_callback is set, use streaming and report (completed, total)."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            venv_bin = get_venv_bin_path(Path(tmpdir))
-            venv_bin.mkdir(parents=True)
-            (venv_bin / "pytest").touch()
-            mock_collect.return_value = 100
-            mock_streaming.return_value = TestResult(
-                success=True,
-                tests_run=100,
-                tests_passed=100,
-                tests_failed=0,
-                pass_rate=1.0,
-                coverage=0.95,
-                output="OK",
-                errors=[],
-            )
-            adapter = PythonAdapter(tmpdir)
-            progress_callback = MagicMock()
+        adapter = PythonAdapter(str(tmp_path))
+        callback = MagicMock()
+        completed = subprocess.CompletedProcess(
+            [], 0, "100 passed in 1s\nTOTAL 95%", ""
+        )
 
-            result = adapter.run_tests(progress_callback=progress_callback)
+        with (
+            patch.object(adapter, "_has_pytest_xdist", return_value=False),
+            patch.object(adapter, "_collect_test_count", return_value=100) as collect,
+            patch.object(python_adapter, "run_pytest", return_value=completed) as run,
+        ):
+            result = adapter.run_tests(progress_callback=callback)
 
-            mock_collect.assert_called_once()
-            mock_streaming.assert_called_once()
-            # _execute_test_command_streaming(cmd, timeout, coverage_threshold, total, progress_callback)
-            pos = mock_streaming.call_args.args
-            assert pos[3] == 100
-            assert pos[4] is progress_callback
-            assert result["success"] is True
-            assert result["tests_run"] == 100
+        collect.assert_called_once()
+        run.assert_called_once()
+        assert run.call_args.args[3:] == (callback, 100)
+        assert result.success
+        assert result.tests_run == 100
 
-    @patch("cortex.services.framework_adapters.python_adapter.subprocess.run")
-    def test_execute_test_command_oserror(self, mock_run: MagicMock) -> None:
-        """OSError from subprocess.run surfaces as failure with original message."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            adapter = PythonAdapter(str(tmpdir))
-            mock_run.side_effect = OSError("exec failed")
-            result = adapter._execute_test_command(  # type: ignore[attr-defined]
-                ["python", "-m", "pytest"],
-                None,
-                0.90,
-            )
-            assert result["success"] is False
-            errors = cast(list[str], result["errors"])
-            assert len(errors) > 0
-            assert "exec failed" in errors[0]
-
-    @patch("cortex.services.framework_adapters.python_adapter.subprocess.run")
-    def test_execute_test_command_unexpected_error(self, mock_run: MagicMock) -> None:
-        """Non-subprocess errors include Unexpected error prefix."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            adapter = PythonAdapter(str(tmpdir))
-            mock_run.side_effect = ValueError("bad arg")
-            result = adapter._execute_test_command(  # type: ignore[attr-defined]
-                ["python", "-m", "pytest"],
-                None,
-                0.90,
-            )
-            assert result["success"] is False
-            output = cast(str, result["output"])
-            assert "Unexpected error" in output
-            errors = cast(list[str], result["errors"])
-            assert any("Unexpected error" in e for e in errors)
-
-    @patch("cortex.services.framework_adapters.python_adapter.subprocess.Popen")
-    def test_execute_test_command_streaming_oserror(
-        self, mock_popen: MagicMock
+    @pytest.mark.parametrize("streaming", [False, True])
+    @pytest.mark.parametrize("unexpected", [False, True])
+    def test_python_launch_error_diagnostics(
+        self, tmp_path: Path, streaming: bool, unexpected: bool
     ) -> None:
-        """OSError when starting streaming process surfaces without Unexpected prefix."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            adapter = PythonAdapter(str(tmpdir))
-            mock_popen.side_effect = OSError("popen failed")
-            result = adapter._execute_test_command_streaming(  # type: ignore[attr-defined]
-                ["python", "-m", "pytest"],
-                None,
-                0.90,
-                5,
-                lambda _c, _t: None,
-            )
-            assert result["success"] is False
-            errors = cast(list[str], result["errors"])
-            assert len(errors) > 0
-            assert "popen failed" in errors[0]
+        adapter = PythonAdapter(str(tmp_path))
+        error = ValueError("bad arg") if unexpected else OSError("exec failed")
+        callback = MagicMock() if streaming else None
 
-    @patch("cortex.services.framework_adapters.python_adapter.subprocess.Popen")
-    def test_execute_test_command_streaming_unexpected_error(
-        self, mock_popen: MagicMock
-    ) -> None:
-        """Unexpected errors during streaming include descriptive prefix."""
-        mock_proc = MagicMock()
-        mock_proc.stdout = iter(["line\n"])
-        mock_proc.poll.return_value = 0
-        mock_proc.returncode = 0
-        mock_proc.wait.side_effect = RuntimeError("wait blew up")
-        mock_popen.return_value = mock_proc
-        with tempfile.TemporaryDirectory() as tmpdir:
-            adapter = PythonAdapter(str(tmpdir))
-            result = adapter._execute_test_command_streaming(  # type: ignore[attr-defined]
-                ["python", "-m", "pytest"],
-                None,
-                0.90,
-                1,
-                lambda _c, _t: None,
-            )
-            assert result["success"] is False
-            output = cast(str, result["output"])
-            assert "Unexpected error during streaming test execution" in output
+        with (
+            patch.object(adapter, "_has_pytest_xdist", return_value=False),
+            patch.object(adapter, "_collect_test_count", return_value=5),
+            patch("subprocess.Popen", side_effect=error),
+        ):
+            result = adapter.run_tests(progress_callback=callback)
+
+        assert not result.success
+        assert not result.execution_uncertain
+        assert result.errors == [result.output]
+        assert str(error) in result.output
+        assert ("Unexpected error" in result.output) is unexpected
+        assert ("streaming" in result.output) is (streaming and unexpected)
+
+
+_PYTEST_TIMEOUT_SCRIPT = '''
+import os, subprocess, sys, time
+mode = sys.argv[1]
+if mode == "early_eof":
+    os.close(1)
+    os.close(2)
+    time.sleep(3)
+    os._exit(0)
+if mode == "partial":
+    print("incomplete", end="", flush=True)
+if mode == "inherited":
+    holder = """
+from pathlib import Path
+import time
+end = time.monotonic() + 5
+while not Path('release').exists() and time.monotonic() < end:
+    time.sleep(0.01)
+Path('holder-done').touch()
+"""
+    subprocess.Popen([sys.executable, "-c", holder])
+else:
+    time.sleep(3)
+print()
+print("1 passed in 0.1s\\nTOTAL 99%", flush=True)
+os._exit(0)
+'''
+
+_PYTEST_RESULT_SCRIPT = """
+import sys
+style = sys.argv[1]
+if style == "verbose":
+    print("test_a PASSED\\n" * 50, end="")
+if style == "failed":
+    print("FAILED tests/test_b.py::test_b", file=sys.stderr)
+    print("1 failed, 49 passed in 0.1s")
+    sys.exit(1)
+print("50 passed in 0.1s\\nTOTAL 99%")
+"""
+
+
+def _release_pipe_holder(tmp_path: Path) -> None:
+    (tmp_path / "release").touch()
+    end = time.monotonic() + 3
+    done = tmp_path / "holder-done"
+    while not done.exists() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert done.exists()
+
+
+@pytest.mark.parametrize("mode", ["silent", "partial", "inherited", "early_eof"])
+@pytest.mark.parametrize("streaming", [True, False])
+def test_python_output_deadline(tmp_path: Path, mode: str, streaming: bool) -> None:
+    """Use finite workers so a broken supervisor cannot hang the test runner."""
+    adapter = PythonAdapter(str(tmp_path))
+    command = [sys.executable, "-c", _PYTEST_TIMEOUT_SCRIPT, mode]
+    callback = MagicMock() if streaming else None
+
+    with (
+        patch.object(adapter, "_build_test_command", return_value=command),
+        patch.object(adapter, "_collect_test_count", return_value=1) as count,
+    ):
+        start = time.monotonic()
+        try:
+            result = adapter.run_tests(timeout=1, progress_callback=callback)
+            elapsed = time.monotonic() - start
+        finally:
+            if mode == "inherited":
+                _release_pipe_holder(tmp_path)
+
+    assert not any(t.name == "pytest-progress" for t in threading.enumerate())
+    assert count.call_count == int(streaming)
+    assert not result.success
+    assert "timed out" in result.output
+    assert 0.9 <= elapsed < 2.5
+    if mode == "partial":
+        assert "incomplete" in result.output
+    if mode == "inherited":
+        assert result.execution_uncertain
+
+
+def test_pytest_deadline_keeps_discovery_and_wait_on_one_clock() -> None:
+    now = 10.0
+    budget = PytestDeadline(9, clock=lambda: now)
+
+    now = 12.0
+    probe = budget.limited(60)
+    assert probe.remaining([]) == 7.0
+    now = 18.75
+    assert budget.remaining([]) == 0.25
+    now = 19.0
+
+    for phase in (probe, budget):
+        with pytest.raises(subprocess.TimeoutExpired):
+            _ = phase.remaining([])
+
+
+@pytest.mark.parametrize("selected", [False, True])
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("style", ["verbose", "quiet", "failed"])
+def test_python_progress_preserves_result(
+    tmp_path: Path, style: str, streaming: bool, selected: bool
+) -> None:
+    adapter = PythonAdapter(str(tmp_path))
+    updates: list[tuple[int, int]] = []
+    command = [sys.executable, "-c", _PYTEST_RESULT_SCRIPT, style]
+
+    def progress(done: int, total: int) -> None:
+        updates.append((done, total))
+
+    with (
+        patch.object(adapter, "_build_test_command", return_value=command),
+        patch.object(adapter, "_collect_test_count", return_value=50),
+    ):
+        result = adapter.run_tests(
+            timeout=5,
+            test_filter="test_a" if selected else None,
+            progress_callback=progress if streaming else None,
+        )
+
+    assert result.success is (style != "failed")
+    assert result.tests_run == 50
+    assert bool(updates) is streaming
+    if style == "failed":
+        assert "FAILED tests/test_b.py::test_b" in result.errors
+    else:
+        assert result.coverage == (None if selected else 0.99)
+        if streaming:
+            assert updates[-1] == (50, 50)
+    assert not any(t.name == "pytest-progress" for t in threading.enumerate())
+
+
+def test_python_slow_callback_cannot_delay_timeout(tmp_path: Path) -> None:
+    release = threading.Event()
+    adapter = PythonAdapter(str(tmp_path))
+    script = "import time; print('PASSED', flush=True); time.sleep(4)"
+    command = [sys.executable, "-c", script]
+    updates: list[int] = []
+
+    def blocked(done: int, _total: int) -> None:
+        updates.append(done)
+        _ = release.wait(4)
+
+    try:
+        with (
+            patch.object(adapter, "_build_test_command", return_value=command),
+            patch.object(adapter, "_collect_test_count", return_value=1),
+        ):
+            start = time.monotonic()
+            result = adapter.run_tests(timeout=1, progress_callback=blocked)
+            elapsed = time.monotonic() - start
+    finally:
+        release.set()
+        for thread in threading.enumerate():
+            if thread.name == "pytest-progress":
+                thread.join(timeout=1)
+
+    assert len(updates) == 1
+    assert "timed out" in result.output
+    assert elapsed < 2.5
+    assert not any(t.name == "pytest-progress" for t in threading.enumerate())
+
+
+def test_python_heartbeat_stops_on_timeout(tmp_path: Path) -> None:
+    callback = MagicMock()
+    command = [sys.executable, "-c", "import time; time.sleep(5)"]
+
+    with (
+        patch.object(python_test_process, "_PROGRESS_HEARTBEAT_SECONDS", 0.05),
+        pytest.raises(PytestTimeout),
+    ):
+        _ = python_test_process.run_pytest(
+            command, tmp_path, PytestDeadline(1), callback, 10
+        )
+
+    assert callback.call_count >= 2
+    callback.assert_called_with(0, 10)
+    assert not any(t.name == "pytest-progress" for t in threading.enumerate())
+
+
+def test_python_callback_error_does_not_stop_collection(tmp_path: Path) -> None:
+    command = [sys.executable, "-c", "print('test_a PASSED')"]
+    callback = MagicMock(side_effect=RuntimeError("callback failed"))
+
+    with patch.object(python_test_process.logger, "warning") as warning:
+        completed = python_test_process.run_pytest(
+            command, tmp_path, PytestDeadline(None), callback, 1
+        )
+
+    warning.assert_called_once_with("Test progress delivery failed")
+    callback.assert_called_once()
+    assert "PASSED" in completed.stdout
+    assert completed.returncode == 0
+
+
+_IGNORE_TERMINATE = """
+import os, signal, time
+from pathlib import Path
+def ignore(*args):
+    Path('terminated').touch()
+signal.signal(signal.SIGTERM, ignore)
+Path('launcher').write_text(str(os.getpid()))
+time.sleep(6)
+"""
+
+
+def test_python_timeout_kills_only_launcher(tmp_path: Path) -> None:
+    command = [sys.executable, "-c", _IGNORE_TERMINATE]
+    sentinel = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(6)"])
+    try:
+        started = time.monotonic()
+        with pytest.raises(PytestTimeout):
+            _ = python_test_process.run_pytest(command, tmp_path, PytestDeadline(1))
+
+        assert time.monotonic() - started < 2.5
+        assert (tmp_path / "terminated").exists()
+        assert sentinel.poll() is None
+        launcher = int((tmp_path / "launcher").read_text())
+        with pytest.raises(ChildProcessError):
+            _ = os.waitpid(launcher, os.WNOHANG)
+    finally:
+        sentinel.kill()
+        _ = sentinel.wait(timeout=2)
+
+
+@pytest.mark.parametrize("outcome", ["verified", "denied", "live", "unavailable"])
+def test_python_timeout_requires_proof_after_reap(outcome: str) -> None:
+    process = MagicMock()
+    process.poll.return_value = None
+    process.wait.return_value = -signal.SIGTERM
+    if outcome == "denied":
+        process.terminate.side_effect = PermissionError
+    if outcome == "live":
+        process.wait.side_effect = subprocess.TimeoutExpired("pytest", 1)
+    verifier = MagicMock(return_value=True)
+    deadline = time.monotonic() + 1
+
+    verified = cancel_pytest(
+        process, deadline, None if outcome == "unavailable" else verifier
+    )
+
+    assert verified is (outcome == "verified")
+    assert verifier.call_count == int(verified)
+    assert process.kill.call_count == int(outcome == "live")
+    if outcome == "live":
+        # BELIEF: The second wait is the bounded post-kill reap.
+        assert 0 <= process.wait.call_args.kwargs["timeout"] <= 1
+
+
+@pytest.mark.parametrize("failure", ["signal", "timeout"])
+def test_interrupted_discovery_stops_before_test_execution(
+    tmp_path: Path, failure: str
+) -> None:
+    adapter = PythonAdapter(str(tmp_path))
+    command = ["pytest", "--collect-only"]
+    interrupted = subprocess.CompletedProcess(command, -9, "", "")
+    timeout = subprocess.TimeoutExpired(command, 1) if failure == "timeout" else None
+
+    with patch.object(
+        python_adapter, "run_pytest", side_effect=timeout, return_value=interrupted
+    ) as run:
+        result = adapter.run_tests(
+            timeout=1, test_filter="example", progress_callback=MagicMock()
+        )
+
+    run.assert_called_once()
+    assert "--collect-only" in run.call_args.args[0]
+    assert not result.success
+    assert result.execution_uncertain
+
+
+def test_output_read_failure_is_uncertain(tmp_path: Path) -> None:
+    adapter = PythonAdapter(str(tmp_path))
+    command = [sys.executable, "-c", "import time; time.sleep(4)"]
+
+    with (
+        patch.object(adapter, "_build_test_command", return_value=command),
+        patch("selectors.DefaultSelector", side_effect=OSError("pipe unavailable")),
+    ):
+        result = adapter.run_tests(timeout=2)
+
+    assert not result.success
+    assert "pipe unavailable" in result.output
+    assert result.execution_uncertain
+
+
+def test_zero_budget_never_launches_or_claims_uncertainty(tmp_path: Path) -> None:
+    adapter = PythonAdapter(str(tmp_path))
+
+    with patch("subprocess.Popen") as launch:
+        result = adapter.run_tests(test_filter="example", timeout=0)
+
+    launch.assert_not_called()
+    assert not result.success
+    assert "timed out" in result.output
+    assert not result.execution_uncertain

@@ -6,6 +6,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from cortex.core.progress_types import PipelineProgress, QualityGateProgress
+
 
 class LogLevel(StrEnum):
     """Severity for agent-facing log lines."""
@@ -27,3 +29,4 @@ class LogEvent(BaseModel):
     commit_hash: str | None = None
     message: str
     details: dict[str, str | int | bool] | None = None
+    progress: PipelineProgress | QualityGateProgress | None = None

@@ -6,6 +6,7 @@ import json
 import re
 
 from cortex.core.models import OperationStatus
+from cortex.experience.update_review import UPDATE_PIPELINE
 
 from .phase_contracts import RESULT_MODELS
 
@@ -18,7 +19,7 @@ _VALID_PHASES = frozenset(
 ) | {"gate_feedback", "gate_iterations"}
 
 
-def validate_pipeline(pipeline: str) -> str | None:
+def validate_pipeline(pipeline: str, *, decision: bool = False) -> str | None:
     """Validate pipeline token shape and allowlist before any path use."""
 
     if not pipeline or not _SAFE_TOKEN_RE.fullmatch(pipeline):
@@ -29,6 +30,9 @@ def validate_pipeline(pipeline: str) -> str | None:
             },
             indent=2,
         )
+    # AI: Only decisions may address the installer's protected review namespace.
+    if decision and pipeline == UPDATE_PIPELINE:
+        return None
     if pipeline not in _VALID_PIPELINES:
         allowed = ", ".join(sorted(_VALID_PIPELINES))
         return json.dumps(

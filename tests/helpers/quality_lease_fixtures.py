@@ -310,8 +310,8 @@ def _worker(root: Path, result_path: Path) -> None:
         _ = (root / "worker.json").write_text(
             json.dumps({"pid": os.getpid(), "pgid": os.getpgrp()})
         )
-        if mode.startswith("swift_timeout"):
-            _publish_swift_timeout(root, result_path, mode)
+        if mode.startswith(("swift_timeout", "python_timeout")):
+            _publish_test_timeout(root, result_path, mode)
             return
         if mode not in {"terminal_descendant", "receipt_descendant"}:
             control = wait_control(root, (Control.RELEASE, Control.EXIT_SUPERVISOR))
@@ -323,16 +323,22 @@ def _worker(root: Path, result_path: Path) -> None:
         _publish_worker_receipt(result_path, mode)
 
 
-def _publish_swift_timeout(root: Path, result_path: Path, mode: str) -> None:
+def _publish_test_timeout(root: Path, result_path: Path, mode: str) -> None:
     from cortex.tools.execution.pre_commit_worker import atomic_write
 
-    swift = root / "swift"
-    command = shlex.join([sys.executable, "-P", str(Path(__file__).resolve())])
-    _ = swift.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
-    swift.chmod(0o700)
-    _ = (root / "Package.swift").touch()
-    with patch.dict(os.environ, {"PATH": f"{root}{os.pathsep}{os.environ['PATH']}"}):
-        result = _execute_swift_timeout(root, mode)
+    if mode == "python_timeout_verified":
+        result = _execute_verified_python_timeout(root, mode)
+    elif mode.startswith("python_timeout"):
+        result = _execute_python_timeout(root, mode)
+    else:
+        swift = root / "swift"
+        command = shlex.join([sys.executable, "-P", str(Path(__file__).resolve())])
+        _ = swift.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+        swift.chmod(0o700)
+        _ = (root / "Package.swift").touch()
+        path = f"{root}{os.pathsep}{os.environ['PATH']}"
+        with patch.dict(os.environ, {"PATH": path}):
+            result = _execute_swift_timeout(root, mode)
     atomic_write(
         result_path,
         {
@@ -344,6 +350,49 @@ def _publish_swift_timeout(root: Path, result_path: Path, mode: str) -> None:
             "result": {"status": "error", "results": {"tests": result}},
         },
     )
+
+
+def _execute_verified_python_timeout(root: Path, mode: str) -> dict[str, object]:
+    from cortex.services.framework_adapters.darwin_process_lineage import (
+        DarwinProcessLineage,
+    )
+
+    # AI: After the childless launcher is reaped, only this fixture's worker
+    # remains. Keep the native identity and ancestry checks.
+    with patch.object(DarwinProcessLineage, "_live_pids", return_value=[os.getpid()]):
+        return _execute_python_timeout(root, mode)
+
+
+def _execute_python_timeout(root: Path, mode: str) -> dict[str, object]:
+    from cortex.services.framework_adapters.base import CheckResult, TestResult
+    from cortex.services.framework_adapters.python_adapter import PythonAdapter
+    from cortex.tools.execution.pre_commit_helpers_models import (
+        CheckStats,
+        PreCommitCheck,
+        QualityCheckResult,
+    )
+    from cortex.tools.execution.pre_commit_pipeline_processors import (
+        process_tests_check,
+    )
+
+    results: dict[str, CheckResult | TestResult | QualityCheckResult] = {}
+    adapter = PythonAdapter(str(root))
+    command = [sys.executable, "-P", str(Path(__file__).resolve()), "python-launcher"]
+    if mode == "python_timeout_verified":
+        command = [sys.executable, "-c", "import time; time.sleep(8)"]
+    with patch.object(adapter, "_build_test_command", return_value=command):
+        started = time.monotonic()
+        process_tests_check(
+            adapter,
+            [PreCommitCheck.TESTS],
+            3,
+            0.9,
+            results,
+            CheckStats(total_errors=0, total_warnings=0),
+            test_filter="Synthetic" if mode == "python_timeout_selected" else None,
+        )
+    _ = (root / "elapsed").write_text(str(time.monotonic() - started))
+    return results["tests"].model_dump()
 
 
 def _execute_swift_timeout(root: Path, mode: str) -> dict[str, object]:
@@ -495,6 +544,8 @@ if __name__ == "__main__":
         _descendant(Path(sys.argv[2]))
     elif sys.argv[1] == "test":
         _swift_test(Path.cwd())
+    elif sys.argv[1] == "python-launcher":
+        _ = _spawn_descendant(Path.cwd(), "timeout_escaped_descendant")
     elif sys.argv[1] == "swift-orphan":
         _ = _start_swift_fixture_child(Path(sys.argv[2]), "descendant", detached=True)
     else:

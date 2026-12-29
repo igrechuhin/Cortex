@@ -42,6 +42,7 @@ from cortex.managers.types import ManagersDict
 from cortex.managers.utils import get_manager
 from cortex.tools.models_base import ToolResultStatus
 from cortex.tools.plans.entries_content import extract_plan_path_from_bullet
+from cortex.tools.plans.plan_graph import registered_work_items
 from cortex.tools.session.brief import (
     build_session_brief,
     cap_session_brief_payload,
@@ -242,7 +243,8 @@ async def _process_pending_line(
 ) -> tuple[str | None, str | None]:
     """Process a PENDING line and return (work_item, plan_path) or (None, None)."""
     match = re.match(
-        r"^-\s*\*\*(.+?)\*\*\s*-\s*PENDING\s*-\s*(.+?)(?:\.\s*Plan:\s*(.+?))?\.?$", line
+        r"^-\s*\*\*(.+?)\*\*\s*[—–-]\s*(?:PENDING|READY|IN_PROGRESS)\s*[—–-]\s*(.+?)(?:\.\s*Plan:\s*(.+?))?\.?$",
+        line,
     )
     if match:
         title = match.group(1).strip()
@@ -263,9 +265,32 @@ async def _process_pending_line(
 
 
 async def extract_next_work_item(
-    roadmap_content: str, project_root: Path | None = None
+    roadmap_content: str,
+    project_root: Path | None = None,
+    *,
+    plan_slug: str | None = None,
 ) -> tuple[str | None, str | None]:
-    """Extract next PENDING work item from roadmap, skipping locked tasks."""
+    """Use Do order for registered plans and retain standalone roadmap hints."""
+    if project_root:
+        rows = await asyncio.to_thread(
+            registered_work_items, project_root, roadmap_content
+        )
+        if rows is not None:
+            for entry, path in rows:
+                if plan_slug is not None and Path(path).stem != plan_slug:
+                    continue
+                title, _ = await _process_pending_line(entry, project_root)
+                if title:
+                    return (title, path)
+            return (None, None)
+    if plan_slug is not None:
+        return (None, None)
+    return await _standalone_hint(roadmap_content, project_root)
+
+
+async def _standalone_hint(
+    roadmap_content: str, project_root: Path | None
+) -> tuple[str | None, str | None]:
     sections = parse_roadmap_sections(roadmap_content)
     lines = roadmap_content.split("\n")
     for section_id in ["blockers", "active_work", "future", "pending"]:
@@ -276,7 +301,7 @@ async def extract_next_work_item(
             if i >= len(lines):
                 break
             line = lines[i].strip()
-            if line.startswith("- **") and "PENDING" in line:
+            if line.startswith("- **") and ("PENDING" in line or "READY" in line):
                 work_item, plan_path = await _process_pending_line(line, project_root)
                 if work_item:
                     return (work_item, plan_path)
@@ -321,7 +346,7 @@ async def _session_start_success_result(
 
 
 async def _get_session_optional_context(
-    roadmap_content: str, project_root: Path
+    roadmap_content: str, project_root: Path, plan_slug: str | None = None
 ) -> tuple[GitStatusSummary | None, str | None, str | None]:
     """Get git status and next work item; return (git_status, next_work_item, plan_path)."""
     try:
@@ -331,7 +356,7 @@ async def _get_session_optional_context(
         git_status = None
     try:
         next_work_item, next_work_plan_path = await extract_next_work_item(
-            roadmap_content, project_root
+            roadmap_content, project_root, plan_slug=plan_slug
         )
     except Exception as e:  # pragma: no cover - exercised indirectly via tools
         logger.debug("extract_next_work_item failed in session_start: %s", e)
@@ -458,7 +483,7 @@ async def _build_capped_brief_from_memory(
     blocked_files: list[str] | None,
 ) -> SessionBrief:
     git_status, next_work_item, next_work_plan_path = (
-        await _get_session_optional_context(rdm, project_root)
+        await _get_session_optional_context(rdm, project_root, plan_slug)
     )
     brief = await _assemble_capped_brief_from_context(
         act,

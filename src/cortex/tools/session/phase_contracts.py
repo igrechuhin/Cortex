@@ -13,6 +13,7 @@ from pydantic import (
 )
 
 from cortex.core.phase_outcomes import (
+    DECISION_STATES,
     FAILURE_ALIASES,
     SUCCESS_ALIASES,
     PhaseStatus,
@@ -358,6 +359,8 @@ def validate_result(
         raise ValueError("Phase identity and lifecycle metadata are reserved")
     # AI: Fix records skipped or redirected work without certifying completion.
     raw = fields.get("status")
+    if isinstance(raw, str) and raw in DECISION_STATES:
+        raise ValueError("Use the decision operation for workflow transitions")
     if isinstance(raw, str) and raw.lower() in _deferred_outcomes(pipeline, phase):
         return PhaseStatus.PENDING
     status = phase_outcome(raw)
@@ -386,6 +389,7 @@ def phase_guidance(pipeline: str, phase: str) -> dict[str, object]:
         "success": sorted(SUCCESS_ALIASES),
         "failure": sorted(FAILURE_ALIASES),
         "running": PhaseStatus.RUNNING.value,
+        "decision_only": sorted(DECISION_STATES),
         "deferred": _deferred_outcomes(pipeline, phase),
     }
 

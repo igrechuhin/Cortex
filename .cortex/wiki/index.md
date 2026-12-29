@@ -71,3 +71,4 @@ Catalog of wiki pages. Add a row for each page as the wiki grows.
 | [Changelog](concepts/changelog-md.md) | concepts | This file records release changes for Cortex. Versions follow semantic versioning. | [changelog-md.md](sources/changelog-md.md) |
 | [Cortex dependency selection trial](analyses/analysis-cortex-dependency-selection-trial-2026-12-27.md) | analyses | Decision | canonical artifact reference |
 | [Cortex workflow recovery study](analyses/analysis-cortex-workflow-recovery-study-2026-12-27.md) | analyses | Decision | canonical artifact reference |
+| [Cortex local plugins](concepts/docs-guides-plugins-md.md) | concepts | Cortex assembles host-native local packages from a built wheel and canonical | [docs-guides-plugins-md.md](sources/docs-guides-plugins-md.md) |

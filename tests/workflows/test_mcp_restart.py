@@ -178,3 +178,123 @@ async def test_two_real_restarts_keep_deadline_and_attempt_identity(
         refused = await _handoff(session, "resume", data=target)
         assert not refused["resumable"] and "already present" in str(refused["reason"])
         assert await _events(session) == observed
+
+
+async def _report_loaded_inputs(session: ClientSession, run_id: str) -> None:
+    worker = {"origin": "artifact", "path": "worker.js"}
+    rules = {"origin": "project", "path": "rule.md", "children": [worker]}
+    template = {
+        "origin": "package",
+        "path": "docs/guides/synapse-final-report-templates.md",
+        "children": [rules],
+    }
+    payload = {"run_id": run_id, "dependencies": [template, rules]}
+    result = await _handoff(session, "load_dependencies", data=payload)
+    # BELIEF: Successful registration exposes one fingerprint per loaded file.
+    entries = TypeAdapter(list[dict[str, str]]).validate_python(result["dependencies"])
+    assert len(entries) == 3 and all(len(item["digest"]) == 64 for item in entries)
+    assert "private contents" not in str(result)
+
+
+async def _start_package_attempt(root: Path) -> tuple[str, Path]:
+    async with connect_runtime(root, _SESSION) as session:
+        started = await _handoff(session, "init")
+        # BELIEF: The run ID and artifact directory belong to the same initialization.
+        run_id = str(started["run_id"])
+        artifacts = Path(str(started["pipeline_dir"])) / "artifacts"
+        artifacts.mkdir()
+        worker = artifacts / "worker.js"
+        _ = worker.write_text("private contents")
+        _ = await _handoff(
+            session,
+            "write",
+            phase="select",
+            data={"status": "complete", "selected_step": "example"},
+        )
+        await _report_loaded_inputs(session, run_id)
+        _ = await _handoff(
+            session, "mark_running", phase="code", data={"create_path": "work.txt"}
+        )
+        return run_id, worker
+
+
+async def _deny_changed_inputs(
+    session: ClientSession, run_id: str, paths: list[Path]
+) -> None:
+    target = {"run_id": run_id}
+    before = await _events(session)
+    # BELIEF: Exact resume is read-only until the host elects to continue.
+    assert (await _handoff(session, "resume", data=target))["resumable"]
+    for path in paths:
+        contents = path.read_bytes()
+        _ = path.write_text("changed")
+        refused = await _handoff(session, "resume", data=target)
+        assert not refused["resumable"] and "digest changed" in str(refused["reason"])
+        _ = path.write_bytes(contents)
+    assert (await _handoff(session, "resume", data=target))["resumable"]
+    assert await _events(session) == before
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(120)
+async def test_restart_checks_host_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.helpers.plugin_sources import generated_workflow
+
+    root = tmp_path.resolve() / "project"
+    root.mkdir()
+    _ = (root / "pyproject.toml").write_text("# inert project")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    package = generated_workflow(tmp_path, monkeypatch, "codex")
+    rule = root / "rule.md"
+    _ = rule.write_text("private contents")
+    run_id, worker = await _start_package_attempt(root)
+    prompts = package / "synapse/prompts"
+    _ = (prompts / "do.md").write_text("unused sibling")
+    template = package / "docs/guides/synapse-final-report-templates.md"
+
+    async with connect_runtime(root, _SESSION) as session:
+        await _deny_changed_inputs(
+            session, run_id, [prompts / "do-loop.md", template, rule, worker]
+        )
+    _ = package.rename(tmp_path / "retired")
+    async with connect_runtime(root, _SESSION) as session:
+        target = {"run_id": run_id}
+        history = await _handoff(session, "timeline", data=target)
+        refused = await _handoff(session, "resume", data=target)
+
+    # BELIEF: Recorded attempts remain available without the original installation.
+    assert history["run_id"] == run_id and history["attempts"]
+    assert not refused["resumable"] and "package missing" in str(refused["reason"])
+    assert not (root / "work.txt").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(90)
+async def test_source_prompt_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path.resolve() / "source"
+    root.mkdir()
+    _ = (root / "pyproject.toml").write_text("# inert project")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("CORTEX_WORKFLOW_ROOT", str(root))
+    prompt = root / "do.md"
+    _ = prompt.write_text("selected")
+    _ = (root / "do.wf.js").write_text("unused")
+
+    async with connect_runtime(root, _SESSION) as session:
+        started = await _handoff(
+            session, "init", data={"workflow": {"entry": "source"}}
+        )
+        _ = await _handoff(
+            session,
+            "write",
+            phase="select",
+            data={"status": "complete", "selected_step": "example"},
+        )
+    _ = (root / "do.wf.js").write_text("changed unused script")
+    async with connect_runtime(root, _SESSION) as session:
+        # BELIEF: Exact resume uses the execution ID returned before restart.
+        await _deny_changed_inputs(session, str(started["run_id"]), [prompt])

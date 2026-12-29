@@ -106,7 +106,7 @@ def test_swift_timeout_allows_next_foreign_gate(
     descendant = wait_for_fixture_json(tmp_path / "descendant.json")
     assert (worker["pgid"] != descendant["pgid"]) is separate_group
     wait_exit(tmp_path, "worker")
-    attempt, uncertain = _swift_timeout_receipt(tmp_path, first["job_id"])
+    attempt, uncertain = _timeout_receipt(tmp_path, first["job_id"])
     lease_path = session_dir(tmp_path) / "quality-worker-lease.json"
     lease = WorkspaceLease.model_validate_json(lease_path.read_bytes())
 
@@ -128,7 +128,7 @@ def test_unverified_swift_timeout_blocks_next_gate(tmp_path: Path, case: str) ->
     if case == "escaped":
         assert worker["pgid"] != descendant["pgid"]
     wait_exit(tmp_path, "worker", require_group_gone=case != "live")
-    attempt, uncertain = _swift_timeout_receipt(tmp_path, first["job_id"])
+    attempt, uncertain = _timeout_receipt(tmp_path, first["job_id"])
 
     assert attempt is None
     assert uncertain is True
@@ -140,7 +140,55 @@ def test_unverified_swift_timeout_blocks_next_gate(tmp_path: Path, case: str) ->
     assert len((tmp_path / "executions.txt").read_text().splitlines()) == 1
 
 
-def _swift_timeout_receipt(root: Path, job_id: object) -> tuple[str | None, bool]:
+@pytest.mark.skipif(sys.platform != "darwin", reason="Requires Darwin process lineage")
+def test_python_timeout_retries_after_verified_exit(tmp_path: Path) -> None:
+    prepare_workspace(tmp_path, "python_timeout_verified")
+    first = start_stub(tmp_path)
+    _ = wait_for_fixture_json(tmp_path / "worker.json")
+
+    wait_exit(tmp_path, "worker")
+    # BELIEF: The accepted request owns the named test result.
+    attempt, uncertain = _timeout_receipt(tmp_path, first["job_id"])
+    path = session_dir(tmp_path) / "quality-worker-lease.json"
+    lease = WorkspaceLease.model_validate_json(path.read_bytes())
+
+    assert 2.9 <= float((tmp_path / "elapsed").read_text()) < 4.5
+    assert not uncertain
+    assert attempt == lease.attempt_id
+    assert lease.state is LeaseState.TERMINAL
+    assert_next_foreign_launch(tmp_path)
+
+
+@pytest.mark.parametrize("mode", ["python_timeout", "python_timeout_selected"])
+def test_python_timeout_retains_lease(tmp_path: Path, mode: str) -> None:
+    prepare_workspace(tmp_path, mode)
+    first = start_stub(tmp_path)
+    worker = wait_for_fixture_json(tmp_path / "worker.json")
+    child = wait_for_fixture_json(tmp_path / "descendant.json")
+
+    wait_exit(tmp_path, "worker")
+    # BELIEF: The launched worker and child have published their group IDs.
+    assert worker["pgid"] != child["pgid"]
+    # BELIEF: The accepted request owns the named test result.
+    attempt, uncertain = _timeout_receipt(tmp_path, first["job_id"])
+    directory = session_dir(tmp_path)
+    path = directory / "quality-worker-lease.json"
+    lease = WorkspaceLease.model_validate_json(path.read_bytes())
+
+    assert 2.9 <= float((tmp_path / "elapsed").read_text()) < 4.5
+    assert attempt is None and uncertain
+    assert lease.state == LeaseState.RUNNING
+    assert lifetime_alive(tmp_path, "descendant")
+    assert_foreign_busy(start_foreign(tmp_path))
+    _write_unconfirmed_receipt(directory, lease, "reused_pid")
+    assert_foreign_busy(start_foreign(tmp_path))
+    request_release(tmp_path)
+    wait_exit(tmp_path, "descendant")
+    assert_foreign_busy(start_foreign(tmp_path))
+    assert len((tmp_path / "executions.txt").read_text().splitlines()) == 1
+
+
+def _timeout_receipt(root: Path, job_id: object) -> tuple[str | None, bool]:
     result_file = session_dir(root) / f"pre_commit_result_{job_id}.json"
     receipt = json.loads(result_file.read_bytes())
     assert receipt["status"] == "completed"
@@ -194,6 +242,7 @@ def _write_unconfirmed_receipt(
                 "pid": lease.pgid,
                 "status": "completed",
                 "completed_at": time.time(),
+                "result": {"status": "success"},
                 "workspace_completion_attempt": (
                     "3" * 32 if case == "reused_pid" else lease.attempt_id
                 ),

@@ -131,7 +131,7 @@ def test_python_test_command_distinguishes_interruption_from_normal_failure(
         )
     )
     with patch(
-        "cortex.services.framework_adapters.python_adapter.subprocess.run",
+        "cortex.services.framework_adapters.python_adapter.run_pytest",
         return_value=completed,
         side_effect=error,
     ):

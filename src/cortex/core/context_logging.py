@@ -2,14 +2,15 @@
 
 Provides helpers that log to MCP Context when available (client-visible)
 and fall back to standard Python logging when Context is not available
-(e.g. in tests or non-request code). Connection errors during log/progress
-are caught so client disconnect does not propagate (avoids TaskGroup noise).
+(e.g. in tests or non-request code). Connection errors
+and other delivery failures are isolated from the operation.
 """
 
 import asyncio
 import inspect
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from enum import Enum
 from typing import Literal, cast
 
@@ -37,6 +38,21 @@ class LogLevel(str, Enum):
 MCPContext = Context
 
 __all__ = ["LogLevel", "MCPContext", "log_client", "report_progress_safe"]
+
+
+_DELIVERY_SECONDS = 0.25
+
+
+@asynccontextmanager
+async def _optional_delivery(channel: str) -> AsyncIterator[None]:
+    """Bound one optional notification. Caller cancellation must propagate."""
+    try:
+        async with asyncio.timeout(_DELIVERY_SECONDS):
+            yield
+    except Exception as exc:
+        # AI: Reporter exceptions may include request data or client credentials.
+        reason = "connection closed" if is_connection_error(exc) else "delivery failed"
+        logger.debug(f"{channel}: {reason} (%s)", type(exc).__name__)
 
 
 async def _log_with_compat(
@@ -80,19 +96,9 @@ async def log_client(
         level_str,
     )
     if ctx is not None:
-        try:
+        async with _optional_delivery("log_client"):
             logging_level = cast(LoggingLevel, _level)
             await _log_with_compat(ctx, logging_level, message, logger_name)
-        except BaseException as e:
-            if isinstance(e, asyncio.CancelledError):
-                raise
-            if is_connection_error(e):
-                logger.debug(
-                    "log_client: connection closed (client disconnected); %s",
-                    type(e).__name__,
-                )
-                return
-            raise
     else:
         getattr(logger, _level)(message)
 
@@ -115,15 +121,5 @@ async def report_progress_safe(
         message: Optional short client-visible status text (e.g. heartbeat dots).
     """
     if ctx is not None:
-        try:
+        async with _optional_delivery("report_progress_safe"):
             await ctx.report_progress(progress, total, message=message)
-        except BaseException as e:
-            if isinstance(e, asyncio.CancelledError):
-                raise
-            if is_connection_error(e):
-                logger.debug(
-                    "report_progress_safe: connection closed (client disconnected); %s",
-                    type(e).__name__,
-                )
-                return
-            raise

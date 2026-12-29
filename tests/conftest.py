@@ -28,6 +28,7 @@ from cortex.core.metadata_index import MetadataIndex
 from cortex.core.models import JsonValue, ModelDict
 from cortex.core.project_root_resolver import clear_cached_root
 from cortex.core.token_counter import TokenCounter
+from cortex.core.workflow_entries import PACKAGE_ENV
 from cortex.managers.types import ManagersDict
 from cortex.optimization.relevance_scorer import RelevanceScorer
 from tests.helpers.path_helpers import (
@@ -40,8 +41,12 @@ from tests.helpers.path_helpers import (
 def isolate_cortex_user_state(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Generator[None]:
-    """Keep fallback runtime databases outside real user state during the suite."""
+    """Isolate test storage and workflow sources from the launching host."""
     with pytest.MonkeyPatch.context() as patch:
+        # AI: Native plugin tests supply their own package. Inherited settings
+        # would redirect source fixtures and their child servers to a live plugin.
+        for name in ("CORTEX_NATIVE_WORKFLOWS", PACKAGE_ENV, "CORTEX_WORKFLOW_ROOT"):
+            patch.delenv(name, raising=False)
         patch.setenv(
             "XDG_STATE_HOME", str(tmp_path_factory.mktemp("cortex-user-state"))
         )

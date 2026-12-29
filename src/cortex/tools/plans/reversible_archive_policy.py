@@ -19,10 +19,14 @@ class ArchiveApproval(ReversibleArchiveRequest):
 _APPROVALS = TypeAdapter(list[ArchiveApproval])
 
 
+def read_archive_approvals() -> list[ArchiveApproval]:
+    return _APPROVALS.validate_json(read_administrator_policy(_POLICY))
+
+
 def verify_archive_approval(root: Path, request: ReversibleArchiveRequest) -> None:
     """Reject missing, conflicting or mismatched approvals before any write."""
     try:
-        approvals = _APPROVALS.validate_json(read_administrator_policy(_POLICY))
+        approvals = read_archive_approvals()
     except (OSError, ValueError) as exc:
         raise PermissionError(
             "No readable administrator plan archive approval policy"

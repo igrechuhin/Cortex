@@ -456,7 +456,10 @@ async def _handle_special_plan_operations(
         # dependencies are not misreported as unsatisfied/BLOCKED. The
         # `include_archive` wire field still governs `operation="list"`.
         return await plan_graph_json(
-            ctx, include_archive=True, skip_content=request.content
+            ctx,
+            include_archive=True,
+            skip_content=request.content,
+            explicit=request.slug,
         )
     if op == PlanToolOperation.REPAIR_ACCEPTANCE_BASELINE:
         from cortex.tools.plans.baseline_repair import repair_acceptance_baseline
@@ -609,6 +612,8 @@ async def plan(
     ``include_archive=true``, and ``status=\"DONE\"``.
     ``graph`` returns ordered ``do_candidates``. Pass ``content`` as a JSON
     map from skipped slug to reason to exclude plans from this selection only.
+    Set slug to limit Do candidates to that plan. Waiting plans retain their
+    dependency status and appear separately in waiting_for_decision.
     ``enrich`` with an exact active slug and ``content`` JSON writes acceptance
     results or prospectively adds criteria with a reason. Use ``expected_sha256``
     from ``get`` and either ``results`` (criterion_id, outcome, actual, evidence)

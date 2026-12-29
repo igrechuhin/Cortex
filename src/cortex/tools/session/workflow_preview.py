@@ -22,6 +22,7 @@ from cortex.experience.workflow_identity import (
     WorkflowOptions,
     digest,
 )
+from cortex.experience.workflow_wait import WaitRequest
 
 
 class Preparation(StrEnum):
@@ -32,6 +33,8 @@ class Preparation(StrEnum):
 
 class PreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    wait: WaitRequest | None = None
+    plan_slug: str | None = Field(default=None, min_length=1, max_length=255)
     scope: Preparation = Preparation.STAGED
     paths: list[str] = Field(default_factory=list)
     skips: dict[str, str] = Field(default_factory=dict)
@@ -42,7 +45,11 @@ class PreviewRequest(BaseModel):
             if self.model_fields_set.intersection({"scope", "paths"}):
                 raise ValueError("Only Commit accepts preparation scope or paths")
         elif pipeline == "commit":
-            if self.skips or bool(self.paths) != (self.scope == Preparation.PATHS):
+            if (
+                self.plan_slug
+                or self.skips
+                or bool(self.paths) != (self.scope == Preparation.PATHS)
+            ):
                 raise ValueError("Commit needs paths only for paths scope and no skips")
             for path in self.paths:
                 if (
@@ -139,8 +146,16 @@ def _preview(root: Path, pipeline: str, data: object) -> str:
         request = (
             PreviewRequest.model_validate_json(data)
             if isinstance(data, str)
-            else PreviewRequest.model_validate({} if data is None else data)
+            else PreviewRequest.model_validate_json(
+                json.dumps({} if data is None else data)
+            )
         )
+        if request.wait and request.model_fields_set == {"wait"}:
+            from .workflow_decision import preview_wait
+
+            return preview_wait(root, pipeline, request.wait)
+        if request.wait:
+            raise ValueError("Preview a wait separately")
         request.validate_for(pipeline)
         identity = WorkflowIdentity.capture(root, pipeline, request.workflow)
         result = WorkflowPreview(
@@ -156,6 +171,28 @@ def _preview(root: Path, pipeline: str, data: object) -> str:
         return json.dumps({"status": "error", "reason": str(exc)})
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         return json.dumps({"status": "unavailable", "reason": str(exc)})
+
+
+async def _snapshot_preview(arguments: dict[str, object]) -> str:
+    from .pipeline_handoff_io import op_rollback
+
+    snapshot_id = arguments.get("snapshot_id")
+    if not isinstance(snapshot_id, str) or any(
+        arguments.get(key) is not None for key in ("phase", "paths", "data")
+    ):
+        return json.dumps(
+            {"status": "error", "reason": "Use only pipeline and snapshot_id"}
+        )
+    ctx = cast(MCPContext | None, arguments.get("ctx"))
+    async with asyncio.timeout(MCP_TOOL_TIMEOUT_FAST):
+        root = await resolve_project_root_passively(None, ctx)
+        return await asyncio.to_thread(
+            op_rollback,
+            root,
+            snapshot_id,
+            str(arguments.get("pipeline", "default")),
+            preview=True,
+        )
 
 
 async def _dispatch_passive(operation: str, arguments: dict[str, object]) -> str:
@@ -175,6 +212,10 @@ async def _dispatch_passive(operation: str, arguments: dict[str, object]) -> str
 
             return await diagnose()
         root = await resolve_project_root_passively(None, ctx)
+        if operation == "queue":
+            from .decision_queue import read_queue
+
+            return await asyncio.to_thread(read_queue, root, arguments.get("data"))
         from .timeline import timeline
 
         return await asyncio.to_thread(
@@ -194,9 +235,11 @@ def route_passive[**P](
     @wraps(func)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> str:
         operation = kwargs.get("operation", args[0] if args else None)
-        if operation not in ("preview", "timeline", "diagnose"):
+        if operation not in ("preview", "timeline", "diagnose", "queue"):
             return await func(*args, **kwargs)
         arguments = signature.bind(*args, **kwargs).arguments
+        if operation == "preview" and arguments.get("snapshot_id") is not None:
+            return await _snapshot_preview(arguments)
         return await _dispatch_passive(str(operation), arguments)
 
     return wrapper

@@ -44,6 +44,38 @@ When the quality gate reports file size (>400 lines) or function length (>30 lin
 
 Naming: use `*_helpers.py` for extracted modules. Full pattern and examples are in the maintainability rules (e.g. `maintainability.mdc` via the rules directory or the `cortex://rules` resource). The do prompt also documents this pattern as the standard refactoring approach for quality violations.
 
+## Test deadlines and workspace retries
+
+For full and selected Python runs, `test_timeout` starts before pytest discovery.
+The parallelism probe and test count keep their 30-second and 60-second caps
+within that budget. Each read and the final wait use the time left on the same
+monotonic clock. Silence, a partial line, continued output and a descendant that
+keeps stdout open cannot extend the deadline. A timeout fails the gate and
+retains up to the last 8 KiB of test output.
+
+Progress callbacks run separately from pipe reads. Cortex combines pending
+updates and sends a heartbeat every 20 seconds while waiting. Shutdown stops
+new updates and waits up to 100 ms for an active callback. A callback already
+running can finish later.
+
+After a timeout Cortex allows one additional second for Python cleanup,
+including progress shutdown. It asks the launched process to terminate, waits
+up to 200 ms, then kills and reaps that same child if necessary. It never
+signals the workspace group. Regression tests allow another 500 ms for
+scheduler delays. The MCP polling interval is independent of these limits.
+
+On macOS, Cortex checks the launcher's creation identity and verifies that no
+descendants survived. After verified teardown the failed attempt can release
+the workspace once the worker group exits. If proof is missing, including on
+hosts without lineage support, `execution_uncertain` keeps the lease occupied.
+An older success receipt cannot clear it, even for a reused process ID. A
+`workspace_occupied` response calls for retry after completion or owner review
+of an interrupted run. Keep the lease and receipts intact.
+
+SwiftPM retains its own interrupt and runner cancellation sequence. See
+[owned runs and workspace occupancy](../api/tools.md#owned-runs-and-workspace-occupancy)
+for the retry contract.
+
 ## Related
 
 - [Testing guide](testing.md) – coverage and tests

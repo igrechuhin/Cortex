@@ -13,6 +13,7 @@ from cortex.tools.models_base import (
     ToolResultBase,
     ToolResultStatus,
 )
+from cortex.tools.session.update_status import UpdateStatus
 
 from .runtime_capabilities import RuntimeEvidence
 
@@ -30,6 +31,7 @@ class MCPHealthCheckResponse(StrictBaseModel):
     status: OperationStatus
     health: ConnectionHealth | None = None
     runtime: RuntimeEvidence | None = None
+    updates: UpdateStatus | None = None
     error: str | None = None
     error_type: str | None = None
 

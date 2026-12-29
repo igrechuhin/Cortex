@@ -3,6 +3,33 @@
 
 **This file records completed work only.** For current status and upcoming work see [roadmap.md](roadmap.md).
 
+## Completed Work (2026-12-29)
+
+- ✅ **Suspend and resume workflows at operator decisions** - COMPLETE (2026-12-29) - Added durable workflow waits with paused execution budgets, absolute deadlines, verified branch selection and nested recovery. Three MCP processes confirmed one continuation per run. Full gate passed 10,038 tests with four skipped, 92.11% overall and 460 of 474 changed lines covered.
+
+- ✅ **Unify the operator decision queue in Cortex** - COMPLETE (2026-12-29) - Unified five review sources behind a bounded project-authorized queue. Session, preview and graph now select independent work during waits and recognize READY entries. Full gate passed 10,078 tests with four skipped, 92.15% overall and 465 of 479 changed lines covered.
+
+- ✅ **Route managed Cortex updates through operator review** - COMPLETE (2026-12-29) - Managed updates now preserve the working package while a changed Synapse pin or host policy awaits independent review. Queue and status show the exact changes. Activation rechecks the package, authorization and responding MCP server. Full gate passed 10,119 tests with four skipped, 92.18% overall and at least 96% of changed lines covered.
+
+- ✅ **Isolate test workflows from installed plugin settings** - COMPLETE (2026-12-29) - <!-- memory_type: status -->
+Cleared inherited workflow settings in the shared test fixture so source tests use their temporary projects. Native plugin tests still set their own package. The full suite passed 10,119 tests with four skips and 92.18% coverage under a native launcher.
+
+## Completed Work (2026-12-28)
+
+- ✅ **Protect workflow file rollback from conflicting edits** - COMPLETE (2026-12-28) - Added a read-only preview and journaled rollback for verified workflow writes. Git conflicts and unowned edits stop restoration. Covered interrupted creation and access-time changes in review. The full gate passed with 91.81% global and 98.19% changed-line coverage.
+
+- ✅ **Verify Cortex plugin packages against the running server** - COMPLETE (2026-12-28) - Added a reusable package verifier and CLI. Generated Codex and Claude stdio servers matched the expected wheel build and workflow contracts in disposable settings. The full gate passed with 91.84% global and 97.94% changed-line coverage.
+
+- ✅ **Update Cortex automatically from Git main** - COMPLETE (2026-12-28) - Added managed POSIX launchers for both hosts, guarded Git fast-forwards, verification, fallback, pause and status. Scripted Git and real stdio tests used three distinct wheel builds and verified cleanup before fallback. No live enrollment. Coverage was 98.41% on changes and 91.91% overall.
+
+- ✅ **Track loaded workflow dependencies across resume** - COMPLETE (2026-12-28) - Bound workflow recovery to actual entry points, scoped sources and host-reported late dependencies. Real restart checks preserved history and rejected changed or unavailable inputs. Both hosts accepted supported older launchers. Full gate coverage was 99.59% for changes and 91.93% overall.
+
+- ✅ **Enforce test process deadlines during streaming output** - COMPLETE (2026-12-28) - Applied one monotonic test deadline to discovery, reads and exit. Cancellation targets the launcher and retains workspace ownership when teardown is uncertain. Full and selected Python and SwiftPM controls passed, with 99.51% coverage for changes and 92.00% overall.
+
+- ✅ **Guard Cortex output and progress boundaries** - COMPLETE (2026-12-28) - Kept diagnostics off MCP stdout, shared typed workflow and quality events with CLI logging, and isolated optional delivery failures. A real stdio test verified reconnect and durable decisions. Full gate passed with 9,939 tests, four skipped, 92.03% overall and 114 of 114 measured changed lines covered.
+
+- ✅ **Verify authority for durable operator decision requests** - COMPLETE (2026-12-28) - Added durable operator and system reviews through pipeline_handoff. Protected host attestations and exact review evidence are rechecked before single use. Refresh, revision, redaction and restart passed 53 new cases. Full gate passed 9,992 tests with four skipped, 92.07% overall and 392 of 392 measured changed lines covered.
+
 ## Completed Work (2026-12-27)
 
 - ✅ **Verify the running Cortex MCP build and workflow capabilities** - COMPLETE (2026-12-27) - The health resource and diagnostic expose the loaded package build and a versioned capability fingerprint. The Python workflow client and plan execution CLI check required operations, contracts and pins before writes. Legacy or incomplete evidence fails closed for the requested action. Full Cortex checks passed, with 91.76% overall coverage and 183 of 183 changed source statements covered. A fresh local stdio session verified compatible startup.

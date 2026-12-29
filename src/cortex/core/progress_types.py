@@ -7,6 +7,8 @@ from typing import Literal, cast
 
 from pydantic import BaseModel, Field
 
+from cortex.core.phase_outcomes import PhaseStatus
+
 
 class BaseProgress(BaseModel):
     """Shared fields for all structured progress payloads."""
@@ -20,6 +22,7 @@ class BaseProgress(BaseModel):
     ] = Field(frozen=True)
     phase: str
     message: str
+    outcome: PhaseStatus = PhaseStatus.RUNNING
 
 
 class QualityGateProgress(BaseProgress):
@@ -89,4 +92,4 @@ async def report_structured_progress(
             message=progress_json,
         )
         return
-    logging.getLogger(__name__).debug("[progress] %s", progress.message)
+    logging.getLogger(__name__).debug("[progress] %s", progress.tool)

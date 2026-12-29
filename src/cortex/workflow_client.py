@@ -3,7 +3,7 @@
 import asyncio
 
 from mcp import ClientSession
-from mcp.types import CallToolResult, TextResourceContents
+from mcp.types import CallToolResult, ReadResourceResult, TextResourceContents
 from pydantic import Field
 
 from cortex.core.constants import MCP_TOOL_TIMEOUT_FAST
@@ -69,6 +69,16 @@ async def require_runtime(
     try:
         async with asyncio.timeout(MCP_TOOL_TIMEOUT_FAST):
             reply = await session.read_resource(HEALTH_URI)
+    except Exception:
+        raise RuntimeError(f"Unknown Cortex health response. {_REMEDY}") from None
+    runtime = checked_health(reply)
+    requirements.check(runtime)
+    return runtime
+
+
+def checked_health(reply: ReadResourceResult) -> RuntimeEvidence:
+    """Validate the same health envelope for both SDK sessions and managed stdio."""
+    try:
         if len(reply.contents) != 1:
             raise ValueError
         item = reply.contents[0]
@@ -88,7 +98,6 @@ async def require_runtime(
         raise RuntimeError(f"Unhealthy Cortex transport. {_REMEDY}")
     if not response.runtime:
         raise RuntimeError(f"Unknown runtime capabilities. {_REMEDY}")
-    requirements.check(response.runtime)
     return response.runtime
 
 

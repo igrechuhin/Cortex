@@ -165,3 +165,75 @@ def test_loaded_schema_dependencies_and_prompt_sources(
     parent.unlink()
     with pytest.raises(ValueError, match="schema unavailable"):
         identity.check(tmp_path, "implement")
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+@pytest.mark.parametrize(
+    ("pipeline", "name", "entry"),
+    [
+        ("implement", "do", "do-loop.md"),
+        ("commit", "commit", "commit.md"),
+    ],
+)
+def test_native_workflow_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    host: str,
+    pipeline: str,
+    name: str,
+    entry: str,
+) -> None:
+    from tests.helpers.plugin_sources import generated_workflow
+
+    package = generated_workflow(tmp_path, monkeypatch, host)
+    prompts = package / "synapse/prompts"
+    identity = WorkflowIdentity.capture(tmp_path, pipeline, WorkflowOptions())
+
+    _ = (prompts / "do.md").write_text("unused")
+    _ = (prompts / f"{name}.wf.js").write_text("unused")
+    identity.check(tmp_path, pipeline)
+    for path in (prompts / entry, package / "skills" / name / "SKILL.md"):
+        original = path.read_bytes()
+        _ = path.write_bytes(b"changed")
+        with pytest.raises(ValueError, match="digest changed"):
+            identity.check(tmp_path, pipeline)
+        _ = path.write_bytes(original)
+    with pytest.raises(ValueError, match="override"):
+        _ = WorkflowIdentity.capture(
+            tmp_path, pipeline, WorkflowOptions.model_validate({"entry": "script"})
+        )
+    (prompts / entry).unlink()
+    with pytest.raises(ValueError, match="entry missing"):
+        identity.check(tmp_path, pipeline)
+    monkeypatch.delenv("CORTEX_WORKFLOW_PACKAGE")
+    with pytest.raises(ValueError, match="package missing"):
+        identity.check(tmp_path, pipeline)
+
+
+@pytest.mark.parametrize(
+    ("pipeline", "name"), [("implement", "do"), ("commit", "commit")]
+)
+@pytest.mark.parametrize("entry", ["source", "script"])
+def test_explicit_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pipeline: str,
+    name: str,
+    entry: str,
+) -> None:
+    monkeypatch.setenv("CORTEX_WORKFLOW_ROOT", str(tmp_path))
+    paths = {"source": tmp_path / f"{name}.md", "script": tmp_path / f"{name}.wf.js"}
+    for path in paths.values():
+        _ = path.write_text("original")
+    options = WorkflowOptions.model_validate({"entry": entry})
+    identity = WorkflowIdentity.capture(tmp_path, pipeline, options)
+
+    used = paths.pop(entry)
+    _ = paths.popitem()[1].write_text("unused")
+    identity.check(tmp_path, pipeline)
+    _ = used.write_text("changed")
+
+    with pytest.raises(ValueError, match="digest changed"):
+        identity.check(tmp_path, pipeline)
+    with pytest.raises(ValueError, match="Invalid workflow entry"):
+        _ = WorkflowIdentity.capture(tmp_path, "../other", options)

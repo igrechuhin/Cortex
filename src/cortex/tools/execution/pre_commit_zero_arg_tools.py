@@ -36,6 +36,8 @@ from cortex.core.mcp_stability import (
 )
 from cortex.core.models import JsonDict, ModelDict, OperationStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
+from cortex.core.phase_outcomes import PhaseStatus
+from cortex.core.progress_types import report_structured_progress
 from cortex.core.quality_gate_config import DEFAULT_TEST_TIMEOUT, effective_test_timeout
 from cortex.core.usage_context import (
     get_current_project_root,
@@ -78,6 +80,7 @@ from cortex.tools.execution.pre_commit_test_scope import (
 from cortex.tools.logging.instrumentation import (
     append_agent_log_to_autofix_result,
     append_agent_log_to_quality_result,
+    quality_progress,
 )
 from cortex.tools.session.gate_feedback import (
     feedback_from_docs_result,
@@ -579,8 +582,6 @@ async def _finalize_quality_gate_result(
             result.get("full_suite_validated") is not False
             and not result.get("reused_test_evidence"),
         )
-    else:
-        append_agent_log_to_quality_result(result)
     return gate_passed
 
 
@@ -628,7 +629,14 @@ async def run_quality_gate(
     - pipeline_handoff(write_task, checks, {"force_fresh": true})
       then run_quality_gate() for Step 12 final gate.
     """
-    return await run_quality_gate_with_env(ctx, LocalExecutionEnvironment())
+    result = await run_quality_gate_with_env(ctx, LocalExecutionEnvironment())
+    # AI: Emit only after durable work. A request for Fix inputs has no verdict.
+    if "preflight_passed" in result or result.get("status") in ("running", "error"):
+        progress = quality_progress(result)
+        append_agent_log_to_quality_result(result, progress)
+        current = 0 if progress.outcome == PhaseStatus.RUNNING else 1
+        await report_structured_progress(ctx, progress, current, 1)
+    return result
 
 
 async def run_quality_gate_with_env(

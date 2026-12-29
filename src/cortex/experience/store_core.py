@@ -237,6 +237,33 @@ class ExperienceStoreCore:
         """Frontier of the current run window (None when no active window)."""
         return frontier_view(session_id, self.list_nodes(session_id))
 
+    def _activity_age(
+        self,
+        session: ExperienceSession,
+        latest: ExperienceNode,
+        ttl: float,
+        now: datetime | None,
+    ) -> float:
+        age = age_seconds(latest.created_at, now)
+        if age <= ttl:
+            return age
+        # AI: A quiet review is expected. Only excuse silence for the exact open window.
+        from cortex.experience.workflow_history import stored_run
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT run_id FROM workflow_windows WHERE owner=? AND pipeline=? AND ended IS NULL",
+                (session.owner, session.algorithm),
+            ).fetchall()
+            if len(rows) == 1:
+                run = stored_run(connection, rows[0][0])
+                if run.gate and run.events and run.events[-1].node_id == latest.id:
+                    ended = run.gate.ended
+                    return (
+                        min(age, age_seconds(ended.isoformat(), now)) if ended else 0.0
+                    )
+        return age
+
     def _incomplete_run(
         self, session: ExperienceSession, ttl_seconds: float, now: datetime | None
     ) -> IncompleteRun | None:
@@ -244,7 +271,7 @@ class ExperienceStoreCore:
         if not window:
             return None
         latest = window[-1]
-        age = age_seconds(latest.created_at, now)
+        age = self._activity_age(session, latest, ttl_seconds, now)
         if age > ttl_seconds:
             return None
         return IncompleteRun(
@@ -296,7 +323,7 @@ class ExperienceStoreCore:
             if not window:
                 continue
             latest = window[-1]
-            if age_seconds(latest.created_at, now) <= ttl_seconds:
+            if self._activity_age(session, latest, ttl_seconds, now) <= ttl_seconds:
                 continue
             _ = self.append_node(
                 ExperienceNode(

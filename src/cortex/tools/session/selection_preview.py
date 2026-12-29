@@ -3,12 +3,16 @@
 import json
 from pathlib import Path
 
-from cortex.core.artifact_graph import PlanNode, compute_artifact_graph
+from cortex.core.artifact_graph import ArtifactGraph, PlanNode, compute_artifact_graph
 from cortex.core.models import PlanExecutionMode
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.core.plan_acceptance import acceptance_criteria, uses_plan_acceptance
 from cortex.experience.workflow_identity import WorkflowIdentity
-from cortex.tools.plans.plan_graph import ordered_do_candidates, parse_do_skips
+from cortex.tools.plans.plan_graph import (
+    ordered_do_candidates,
+    parse_do_skips,
+    waiting_plan_slugs,
+)
 
 from .workflow_preview import Finding, PreviewRequest, WorkflowPreview
 
@@ -55,7 +59,7 @@ def _acceptance(result: WorkflowPreview, plans: Path, selected: PlanNode) -> Non
 
 
 def _describe_selected(
-    result: WorkflowPreview, plans: Path, selected: PlanNode
+    result: WorkflowPreview, plans: Path, selected: PlanNode, *, explicit: bool
 ) -> None:
     result.selected_plan = selected.slug
     result.scope = f"plan:{selected.slug}"
@@ -64,6 +68,8 @@ def _describe_selected(
         if selected.has_partial_progress
         else "First eligible plan in roadmap order"
     )
+    if explicit:
+        reason = "Explicitly selected eligible plan"
     if selected.depends_on:
         reason += ". Completed prerequisites " + ", ".join(selected.depends_on)
     result.explain(selected.slug, reason, "roadmap and dependency graph")
@@ -86,10 +92,15 @@ def explain_selection(
     plans = get_cortex_path(root, CortexResourceType.PLANS)
     skipped = parse_do_skips(json.dumps(request.skips))
     graph = compute_artifact_graph(plans)
-    ordered = ordered_do_candidates(root, plans, graph, skipped)
+    waiting = waiting_plan_slugs(root, plans, graph)
+    ordered = ordered_do_candidates(
+        root, plans, graph, skipped, waiting=waiting, explicit=request.plan_slug
+    )
     if ordered:
         selected = graph.nodes[ordered[0]]
-        _describe_selected(result, plans, selected)
+        _describe_selected(
+            result, plans, selected, explicit=request.plan_slug is not None
+        )
         location = (plans / selected.relative_path).relative_to(root)
         identity.bind_plan(root, {"scope": result.scope, "plan_file": str(location)})
     else:
@@ -98,10 +109,25 @@ def explain_selection(
             "No eligible registered agent plan",
             "roadmap and dependency graph",
         )
+    _explain_exclusions(result, request, graph, waiting, ordered)
+
+
+def _explain_exclusions(
+    result: WorkflowPreview,
+    request: PreviewRequest,
+    graph: ArtifactGraph,
+    waiting: set[str],
+    ordered: list[str],
+) -> None:
     for slug in graph.ambiguous_slugs:
         result.explain(
             slug, "Ambiguous plan identity", "plan index", Finding.UNAVAILABLE
         )
     for slug, node in graph.nodes.items():
         if not node.archived and slug not in ordered:
-            result.explain(slug, _reason(node, skipped), node.relative_path)
+            reason = _reason(node, request.skips)
+            if slug in waiting:
+                reason = "Waiting for an operator decision"
+            elif request.plan_slug and slug != request.plan_slug:
+                reason = "Outside the explicit selection"
+            result.explain(slug, reason, node.relative_path)

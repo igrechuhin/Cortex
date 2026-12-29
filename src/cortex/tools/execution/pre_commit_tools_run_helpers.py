@@ -132,10 +132,12 @@ def make_phase_progress_callback(
             checks_total=total,
             current_check="non_test_checks",
         )
-        _ = _run_coroutine_threadsafe(
-            report_structured_progress(ctx, progress, completed, total),
-            loop,
-        )
+        delivery = report_structured_progress(ctx, progress, completed, total)
+        try:
+            _ = _run_coroutine_threadsafe(delivery, loop)
+        except RuntimeError:
+            # AI: The requesting event loop may close before a worker finishes.
+            delivery.close()
 
     return report
 

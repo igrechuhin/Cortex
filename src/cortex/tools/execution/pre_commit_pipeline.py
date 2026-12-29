@@ -3,6 +3,7 @@
 Extracted from pre_commit_tools to keep that file under 400 lines.
 """
 
+import logging
 from collections.abc import Callable
 
 from cortex.services.framework_adapters.base import (
@@ -46,10 +47,14 @@ def _run_non_test_checks(
     completed = 0
 
     def _tick() -> None:
-        nonlocal completed
+        nonlocal completed, phase_callback
         completed += 1
         if phase_callback is not None and total_checks > 0:
-            phase_callback(completed, total_checks)
+            try:
+                phase_callback(completed, total_checks)
+            except Exception:
+                phase_callback = None
+                logging.getLogger(__name__).debug("Check progress delivery failed")
 
     _run_standard_non_test_processors(
         adapter, language, checks_to_perform, strict_mode, results, stats, _tick

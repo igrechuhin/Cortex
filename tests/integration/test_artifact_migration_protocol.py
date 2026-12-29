@@ -24,8 +24,8 @@ from mcp.types import (
 )
 from pydantic import FileUrl
 
+from cortex.setup.plugin_inventory import PluginHost
 from tests.helpers.real_plugin_fixture import (
-    PluginHost,
     build_real_plugin,
     run_real_startup,
 )

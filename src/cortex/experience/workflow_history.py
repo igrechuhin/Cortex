@@ -7,7 +7,7 @@ import json
 import platform
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -23,11 +23,16 @@ from cortex.core.runtime_state_git import project_state_key
 from cortex.experience.models import new_experience_id
 from cortex.experience.schema import migrate
 from cortex.experience.workflow_attempt import Transition, Worker, transition
+from cortex.experience.workflow_dependencies import (
+    WorkflowDependency,
+    collect_dependencies,
+)
 from cortex.experience.workflow_identity import (
     WorkflowIdentity,
     WorkflowOptions,
     digest,
 )
+from cortex.experience.workflow_wait import WorkflowGate
 
 
 class WorkflowRun(BaseModel):
@@ -42,12 +47,34 @@ class WorkflowRun(BaseModel):
     started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     rerun_of: str | None = None
     events: list[Transition] = Field(default_factory=list[Transition])
+    gates: list[WorkflowGate] = Field(default_factory=list[WorkflowGate])
     log_digest: str | None = None
     config_digest: str | None = None
 
+    @property
+    def gate(self) -> WorkflowGate | None:
+        return self.gates[-1] if self.gates else None
+
     def remaining_seconds(self, now: datetime | None = None) -> float:
-        elapsed = ((now or datetime.now(UTC)) - self.started_at).total_seconds()
-        return max(0.0, self.identity.options.timeout_seconds - max(0.0, elapsed))
+        until = now or datetime.now(UTC)
+        elapsed = until - self.started_at
+        for gate in self.gates:
+            end = min(until, gate.ended or until)
+            elapsed -= max(timedelta(), end - gate.started)
+        return max(
+            0.0,
+            self.identity.options.timeout_seconds - max(0.0, elapsed.total_seconds()),
+        )
+
+    def publish_transition(self, event: Transition) -> None:
+        gate = self.gate
+        if (
+            gate
+            and gate.next_phase == event.phase
+            and event.status == PhaseStatus.COMPLETED
+        ):
+            gate.published = True
+        self.events.append(event)
 
     def latest_by_phase(self) -> dict[str, Transition]:
         return {event.phase: event for event in self.events}
@@ -143,6 +170,8 @@ def read_manifest(directory: Path) -> dict[str, object]:
 
 
 def current_run(root: Path, directory: Path, state: dict[str, object]) -> WorkflowRun:
+    if (directory / ".dependencies-pending").exists():
+        raise ValueError("Incomplete workflow dependency update")
     run_id = state.get("workflow_run_id")
     if not isinstance(run_id, str):
         raise ValueError("Legacy run without workflow identity")
@@ -152,6 +181,27 @@ def current_run(root: Path, directory: Path, state: dict[str, object]) -> Workfl
     if run.pipeline != directory.name or state.get("pipeline") != run.pipeline:
         raise ValueError("Workflow pipeline mismatch")
     return run
+
+
+def record_dependencies(
+    root: Path,
+    directory: Path,
+    run: WorkflowRun,
+    dependencies: list[WorkflowDependency],
+) -> None:
+    """The caller holds the same publication lock as phase transitions."""
+    _ = run.identity.check_sources(root, run.pipeline, directory)
+    # AI: A crash between consuming a file and committing its digest must
+    # survive a restart as uncertain evidence, never a successful empty load.
+    pending = directory / ".dependencies-pending"
+    pending.touch(exist_ok=False)
+    run.identity.loaded = collect_dependencies(
+        root, dependencies, directory, run.identity.loaded
+    )
+    _update_run(root, run)
+    if read_run(root, run.run_id).identity != run.identity:
+        raise ValueError("Incomplete workflow dependency update")
+    pending.unlink()
 
 
 def record_transition(
@@ -178,7 +228,7 @@ def record_transition(
         # scope but still needs the actual selected plan pinned at publication.
         if event.phase == "select" and event.status == PhaseStatus.COMPLETED:
             run.identity.bind_plan(root, payload)
-        run.events.append(event)
+        run.publish_transition(event)
         run.log_digest = history_digest(directory, len(run.events))
         run.config_digest = digest(state.get("config"))
         _update_run(root, run)
@@ -188,15 +238,24 @@ def record_transition(
 
 
 def _update_run(root: Path, run: WorkflowRun) -> None:
+    with closing(sqlite3.connect(experience_db_path(root))) as connection:
+        write_run(connection, run)
+        connection.commit()
+
+
+def write_run(connection: sqlite3.Connection, run: WorkflowRun) -> None:
+    """Allow a checkpoint and its decision to commit in one transaction."""
     raw = run.model_dump_json()
     checksum = hashlib.sha256(raw.encode()).hexdigest()
-    with closing(sqlite3.connect(experience_db_path(root))) as connection:
-        _ = connection.execute(
+    if (
+        connection.execute(
             "UPDATE workflow_runs SET body=?, checksum=? WHERE run_id=?",
             (raw, checksum, run.run_id),
-        )
-        _index_worker(connection, run)
-        connection.commit()
+        ).rowcount
+        != 1
+    ):
+        raise ValueError("Missing workflow run")
+    _index_worker(connection, run)
 
 
 def _index_worker(connection: sqlite3.Connection, run: WorkflowRun) -> None:

@@ -10,10 +10,13 @@ from typing import cast
 
 import pytest
 
+from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.core.runtime_state import experience_db_path
+from cortex.core.usage_context import get_current_project_root, set_current_project_root
 from cortex.experience.recorder import record_phase_event
 from cortex.experience.resume import build_resume_plan
 from cortex.experience.workflow_history import read_run
+from cortex.experience.workflow_identity import digest
 from cortex.tools.session.pipeline_handoff import pipeline_handoff
 from tests.tools.pipeline_handoff_test_support import (
     patch_pipeline_handoff_project_root,
@@ -411,6 +414,81 @@ async def test_rerun_pins_authorized_scope_and_selected_plan(
     assert "Selected plan changed" in str((await _call("resume", target))["reason"])
 
 
+async def test_workflow_decision_rerun_is_independent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    initial = await _start()
+    request = {
+        "run_id": initial["run_id"],
+        "command": "wait",
+        "scope": "original",
+        "action": "review",
+        "approve_phase": "review",
+        "revision_phase": "code",
+        "inputs": {"expires_at": "2099-01-01T00:00:00Z"},
+    }
+    wait = await _call("decision", request)
+    grant = {"run_id": initial["run_id"], "scope": "new", "approval_id": "separate"}
+    assert (await _call("rerun", grant))["status"] == "error"
+    _grant(tmp_path, monkeypatch, grant)
+
+    fresh = await _call("rerun", grant)
+    new_id = str(fresh["run_id"])
+    old = read_run(tmp_path, str(initial["run_id"]))
+
+    assert (
+        new_id != old.run_id and old.gate and old.gate.request_id == wait["request_id"]
+    )
+    assert not read_run(tmp_path, new_id).gates
+    attempted = {
+        "run_id": new_id,
+        "request_id": wait["request_id"],
+        "command": "continue",
+    }
+    assert (await _call("decision", attempted))["status"] == "error"
+
+
+def _reviewed_plan(tmp_path: Path) -> Path:
+    plans = get_cortex_path(tmp_path, CortexResourceType.PLANS)
+    plans.mkdir(parents=True, exist_ok=True)
+    material = plans / "reviewed.md"
+    _ = material.write_text("original")
+    return material
+
+
+async def test_selected_plan_is_required_throughout_wait(tmp_path: Path) -> None:
+    material = _reviewed_plan(tmp_path)
+    session = await _call("init")
+    selected = {
+        "status": "passed",
+        "selected_step": "original",
+        "plan_file": str(material.relative_to(tmp_path)),
+    }
+    assert (await _call("write", selected, "select"))["status"] == "ok"
+    data = {
+        "run_id": session["run_id"],
+        "command": "wait",
+        "scope": "original",
+        "action": "review",
+        "approve_phase": "review",
+        "revision_phase": "code",
+        "inputs": {"expires_at": "2099-01-01T00:00:00Z"},
+    }
+    wrong = {"expires_at": "2099-01-01T00:00:00Z", "plan": "different"}
+    assert (await _call("decision", {**data, "inputs": wrong}))["status"] == "error"
+    answer = await _call("decision", data)
+    _ = material.write_text("changed")
+
+    command = {
+        "run_id": data["run_id"],
+        "request_id": answer["request_id"],
+        "command": "continue",
+    }
+
+    assert (await _call("decision", command))["status"] == "error"
+    assert not (await _call("resume", {"run_id": data["run_id"]}))["resumable"]
+
+
 async def test_inspect_deferred_outcome_without_completion() -> None:
     start = await _call("init", pipeline="fix")
     _ = await _call("write", {"status": "skipped"}, "coverage", "fix")
@@ -447,3 +525,90 @@ async def test_retry_of_failed_output_keeps_its_original_target(tmp_path: Path) 
     assert "differs" in str(other)
     assert "already present" in str(original)
     assert not (tmp_path / "elsewhere").exists()
+
+
+async def test_workflow_preview_matches_init(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts = tmp_path / "workflows"
+    prompts.mkdir()
+    monkeypatch.setenv("CORTEX_WORKFLOW_ROOT", str(prompts))
+    for path in (prompts / "do.md", prompts / "extra", tmp_path / "project"):
+        _ = path.write_text("private file contents")
+    data = {
+        "workflow": {
+            "sources": ["project"],
+            "prompt_sources": ["extra"],
+            "dependencies": [{"origin": "project", "path": "project"}],
+        }
+    }
+    previous = get_current_project_root()
+    set_current_project_root(tmp_path)
+    try:
+        before = set(tmp_path.rglob("*"))
+        preview = await _call("preview", data)
+        assert set(tmp_path.rglob("*")) == before
+        started = await _call("init", data)
+    finally:
+        set_current_project_root(previous)
+    # BELIEF: The dispatcher returns the original execution ID on success.
+    identity = read_run(tmp_path, str(started["run_id"])).identity
+    assert preview["workflow_digest"] == digest(identity.model_dump(mode="json"))
+    assert "private file contents" not in identity.model_dump_json()
+
+
+async def test_dependency_load_contract(tmp_path: Path) -> None:
+    path = tmp_path / "input"
+    _ = path.write_text("sensitive")
+    started = await _start()
+    entry = {"origin": "project", "path": "input"}
+    # BELIEF: Successful initialization returns its own run ID.
+    target = {"run_id": started["run_id"]}
+    payload = {**target, "dependencies": [entry]}
+    wrong = await _call("load_dependencies", {**payload, "run_id": "f" * 32})
+    assert "identity mismatch" in str(wrong)
+    result = await _call("load_dependencies", payload)
+    assert result["status"] == "ok" and "sensitive" not in str(result)
+    assert result == await _call("load_dependencies", payload)
+    assert (await _call("resume", target))["resumable"]
+    _ = path.write_text("different")
+    assert "digest changed" in str(await _call("resume", target))
+    assert "digest changed" in str(await _call("mark_running", _MARKER, "code"))
+    assert not (tmp_path / "done.txt").exists()
+
+
+async def test_legacy_or_missing_dependency_evidence(tmp_path: Path) -> None:
+    import hashlib
+
+    started = await _start()
+    # BELIEF: Successful initialization returns the selected run's ID.
+    target = {"run_id": started["run_id"]}
+    run = read_run(tmp_path, str(target["run_id"]))
+    raw = run.model_dump_json(exclude={"identity": {"loaded"}})
+    checksum = hashlib.sha256(raw.encode()).hexdigest()
+    with closing(sqlite3.connect(experience_db_path(tmp_path))) as connection:
+        _ = connection.execute(
+            "UPDATE workflow_runs SET body=?, checksum=? WHERE run_id=?",
+            (raw, checksum, run.run_id),
+        )
+        connection.commit()
+    assert "Legacy workflow" in str(await _call("resume", target))
+    assert (await _call("inspect", target))["status"] == "ok"
+
+
+async def test_loaded_sources_ignore_policy_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = (tmp_path / "template").write_text("content")
+    started = await _start()
+    monkeypatch.setenv("CORTEX_STAGED_FINAL_SWIFTPM_PROJECT", str(tmp_path.resolve()))
+    # BELIEF: A live phase may configure the gate after initialization.
+    target = {"run_id": started["run_id"]}
+    payload = {**target, "dependencies": [{"origin": "project", "path": "template"}]}
+
+    registered = await _call("load_dependencies", payload)
+    marked = await _call("mark_running", _MARKER, "code")
+    recovery = await _call("resume", target)
+
+    assert registered["status"] == marked["status"] == "ok"
+    assert not recovery["resumable"] and "settings changed" in str(recovery["reason"])

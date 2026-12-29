@@ -37,6 +37,7 @@ class RecoveryDetails(BaseModel):
     recovery_state: AttemptState | None = None
     retry_remaining: int | None = None
     timeout_remaining: float | None = None
+    gate: dict[str, object] | None = None
     decision: str | None = None
     evidence: str | None = None
 
@@ -52,6 +53,11 @@ class RecoveryDetails(BaseModel):
             details.retry_remaining = last.retry_remaining
             details.decision = last.decision
             details.evidence = last.evidence
+        if run.gate:
+            details.gate = run.gate.projection()
+            if not run.gate.published:
+                details.recovery_state = AttemptState(run.gate.state.value)
+                details.decision = run.gate.state.value
         return details
 
 
@@ -99,6 +105,25 @@ def _check_projection(
                 raise ValueError("Missing selected plan identity")
 
 
+def guard_workflow(root: Path, directory: Path, phase: str | None = None) -> None:
+    """A normal write cannot authorize a pending, rejected or different branch."""
+    if (directory / "pipeline.json").is_file():
+        state = read_manifest(directory)
+        if state.get("workflow_run_id"):
+            run = current_run(root, directory, state)
+            gate = run.gate
+            if not gate:
+                return
+            if not gate.published:
+                if not phase or gate.next_phase != phase:
+                    raise ValueError(gate.state.value)
+                _ = verify_run(root, directory)
+            elif gate.state == PhaseStatus.REVISION:
+                raise ValueError("Resubmit the revision for review")
+            elif phase and phase in run.latest_by_phase():
+                raise ValueError("Cannot repeat previous work")
+
+
 def check_selection(root: Path, directory: Path, payload: dict[str, object]) -> None:
     """Check an existing authorized scope before writing a selection event."""
     if not (directory / "pipeline.json").exists():
@@ -131,7 +156,7 @@ def verify_run(root: Path, directory: Path, now: datetime | None = None) -> Work
         raise ValueError("Missing transition evidence")
     if run.remaining_seconds(now) <= 0:
         raise ValueError("Workflow timeout expired")
-    run.identity.check(root, run.pipeline)
+    run.identity.check(root, run.pipeline, directory)
     _check_projection(directory, state, run)
     return run
 
@@ -148,6 +173,10 @@ def _verify_interruption(root: Path, run: WorkflowRun, event: Transition) -> Non
 
 
 def check_continuation(root: Path, run: WorkflowRun) -> None:
+    if run.gate and run.gate.state in (PhaseStatus.WAITING, PhaseStatus.REJECTED):
+        raise ValueError(run.gate.state.value)
+    if run.gate and run.gate.state == PhaseStatus.REVISION and run.gate.published:
+        raise ValueError("Resubmit the revision for review")
     for event in run.latest_by_phase().values():
         if event.status == PhaseStatus.FAILED:
             raise ValueError("Phase failed. Run the fix path before resuming")
@@ -166,6 +195,9 @@ def check_retry(root: Path, directory: Path, phase: str, worker: Worker) -> None
     run = current_run(root, directory, state)
     previous = run.latest_by_phase().get(phase)
     if not previous:
+        # AI: A newly opened phase must not consume stale host inputs simply
+        # because its own worker has no previous attempt.
+        _ = run.identity.check_sources(root, run.pipeline, directory)
         return
     _ = verify_run(root, directory)
     if previous.status == PhaseStatus.COMPLETED and previous.worker.create_path:

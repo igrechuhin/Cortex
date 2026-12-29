@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 from pydantic import Field, TypeAdapter
@@ -12,6 +13,7 @@ from cortex.core.context_logging import MCPContext
 from cortex.core.models import PlanStatus
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
 from cortex.core.usage_context import get_or_resolve_project_root
+from cortex.experience.workflow_selection import waiting_locations
 from cortex.tools.models_base import StrictBaseModel
 from cortex.tools.plans.entries_io import read_roadmap_file
 from cortex.tools.plans.register_helpers import (
@@ -41,6 +43,7 @@ class PlanGraphResult(StrictBaseModel):
     operator_holds: dict[str, str] = Field(default_factory=dict)
     acceptance_refusals: dict[str, str] = Field(default_factory=dict)
     do_candidates: list[str] = Field(default_factory=list)
+    waiting_for_decision: list[str] = Field(default_factory=list)
     in_progress: list[str] = Field(default_factory=_empty_str_list)
     done: list[str] = Field(default_factory=_empty_str_list)
     cancelled: list[str] = Field(default_factory=_empty_str_list)
@@ -138,8 +141,26 @@ def _acceptance_refusals(graph: ArtifactGraph) -> dict[str, str]:
     }
 
 
+def waiting_plan_slugs(root: Path, plans: Path, graph: ArtifactGraph) -> set[str]:
+    try:
+        locations = waiting_locations(root, plans)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        raise ValueError("Workflow decision state unavailable") from exc
+    return {
+        slug
+        for slug, node in graph.nodes.items()
+        if not node.archived and plans / node.relative_path in locations
+    }
+
+
 def ordered_do_candidates(
-    root: Path, plans: Path, graph: ArtifactGraph, skipped: dict[str, str]
+    root: Path,
+    plans: Path,
+    graph: ArtifactGraph,
+    skipped: dict[str, str],
+    *,
+    waiting: set[str] | None = None,
+    explicit: str | None = None,
 ) -> list[str]:
     """Apply graph eligibility before roadmap order and sticky partial work."""
     roadmap_path = (
@@ -148,17 +169,27 @@ def ordered_do_candidates(
     roadmap, _ = read_roadmap_file(roadmap_path)
     if roadmap is None:
         return []
+    if waiting is None:
+        waiting = waiting_plan_slugs(root, plans, graph)
+    eligible = {
+        (plans / node.relative_path).relative_to(root).as_posix(): node.slug
+        for node in graph.nodes.values()
+        if node.can_run_do
+        and node.slug not in skipped
+        and node.slug not in waiting
+        and (explicit is None or node.slug == explicit)
+    }
+    ordered = _candidate_order(roadmap, eligible)
+    return sorted(ordered, key=lambda slug: not graph.nodes[slug].has_partial_progress)
+
+
+def _candidate_order(roadmap: str, eligible: dict[str, str]) -> list[str]:
     sections = parse_roadmap_sections(roadmap)
     registrations = [
         (index, path)
         for index, line in unfenced_roadmap_lines(roadmap.splitlines())
         if (path := registration_plan_path(line)) is not None
     ]
-    eligible = {
-        (plans / node.relative_path).relative_to(root).as_posix(): node.slug
-        for node in graph.nodes.values()
-        if node.can_run_do and node.slug not in skipped
-    }
     ordered = dict.fromkeys(
         eligible[path]
         for name in _DO_SECTIONS
@@ -166,7 +197,28 @@ def ordered_do_candidates(
         for index, path in registrations
         if sections[name][0] < index <= sections[name][1] and path in eligible
     )
-    return sorted(ordered, key=lambda slug: not graph.nodes[slug].has_partial_progress)
+    return list(ordered)
+
+
+def registered_work_items(root: Path, roadmap: str) -> list[tuple[str, str]] | None:
+    """Match session hints to the same registered, eligible plans as Do."""
+    plans = get_cortex_path(root, CortexResourceType.PLANS)
+    if not plans.is_dir():
+        return None
+    rows = {
+        path: line
+        for _, line in unfenced_roadmap_lines(roadmap.splitlines())
+        if (path := registration_plan_path(line))
+    }
+    if not rows:
+        return None
+    graph = compute_artifact_graph(plans)
+    items: list[tuple[str, str]] = []
+    for slug in ordered_do_candidates(root, plans, graph, {}):
+        path = (plans / graph.nodes[slug].relative_path).relative_to(root).as_posix()
+        if path in rows:
+            items.append((rows[path], path))
+    return items
 
 
 def parse_do_skips(content: str | None) -> dict[str, str]:
@@ -177,7 +229,11 @@ def parse_do_skips(content: str | None) -> dict[str, str]:
 
 
 async def plan_graph_json(
-    ctx: MCPContext | None, *, include_archive: bool, skip_content: str | None = None
+    ctx: MCPContext | None,
+    *,
+    include_archive: bool,
+    skip_content: str | None = None,
+    explicit: str | None = None,
 ) -> str:
     """Compute ``ArtifactGraph`` and return structured JSON for agents and UIs."""
     try:
@@ -192,12 +248,30 @@ async def plan_graph_json(
             ascii_dag="(no plans directory)",
         ).model_dump_json()
     graph = compute_artifact_graph(plans_dir, include_archive=include_archive)
+    try:
+        waiting = waiting_plan_slugs(root, plans_dir, graph)
+    except ValueError as exc:
+        return PlanGraphResult(status="error", error=str(exc)).model_dump_json()
+    return _project_graph(root, plans_dir, graph, skipped, waiting, explicit)
+
+
+def _project_graph(
+    root: Path,
+    plans_dir: Path,
+    graph: ArtifactGraph,
+    skipped: dict[str, str],
+    waiting: set[str],
+    explicit: str | None,
+) -> str:
     return PlanGraphResult(
         ready=list(graph.ready),
         blocked=_blocked_by_map(graph),
         operator_holds=_operator_holds(graph),
         acceptance_refusals=_acceptance_refusals(graph),
-        do_candidates=ordered_do_candidates(root, plans_dir, graph, skipped),
+        waiting_for_decision=sorted(waiting),
+        do_candidates=ordered_do_candidates(
+            root, plans_dir, graph, skipped, waiting=waiting, explicit=explicit
+        ),
         in_progress=_slugs_with_status(graph, PlanStatus.IN_PROGRESS, active_only=True),
         done=_slugs_with_status(graph, PlanStatus.DONE, active_only=False),
         cancelled=_slugs_with_status(graph, PlanStatus.CANCELLED, active_only=False),

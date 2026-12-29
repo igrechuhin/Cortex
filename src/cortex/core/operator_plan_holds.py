@@ -48,7 +48,7 @@ def _read_policy(path: Path) -> bytes:
     return read_administrator_policy(path)
 
 
-def read_operator_plan_holds() -> dict[str, str]:
+def read_operator_plan_holds(*, report_errors: bool = False) -> dict[str, str]:
     """Return exact absolute plan-path approvals with nonempty reasons."""
     try:
         raw = _read_policy(_POLICY)
@@ -58,6 +58,8 @@ def read_operator_plan_holds() -> dict[str, str]:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
+        if report_errors:
+            raise
         logger.warning("Ignoring unverified plan hold policy: %s", exc)
         return {}
     return {path: reason.strip() for path, reason in holds.items() if reason.strip()}

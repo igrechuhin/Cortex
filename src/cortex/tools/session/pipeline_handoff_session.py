@@ -255,6 +255,14 @@ def _id_has_current_owner(project_root: Path, session_id: str) -> bool:
     return entry is not None and _current_owner() in entry.owners
 
 
+def require_bound_session(project_root: Path) -> str:
+    """Read the current owned run without adopting, minting or refreshing it."""
+    session_id = os.environ.get(_PIPELINE_SESSION_ENV_KEY, "")
+    if not session_id or not _id_has_current_owner(project_root, session_id):
+        raise ValueError("No bound snapshot owner")
+    return session_id
+
+
 def _use_registered_env_id(project_root: Path, session_id: str) -> str:
     """Ensure the env id is durably owned before this process writes under it.
 
@@ -288,7 +296,9 @@ def _mint_run_id(project_root: Path) -> str:
     return session_id
 
 
-def _claim_run_id(project_root: Path, candidate: str) -> str | None:
+def _claim_run_id(
+    project_root: Path, candidate: str, *, suspended: bool = False
+) -> str | None:
     """Claim ``candidate`` under the strict registry lock, or None.
 
     # AI: re-checked inside the claim lock; timeout fails CLOSED — unlocked,
@@ -298,6 +308,9 @@ def _claim_run_id(project_root: Path, candidate: str) -> str | None:
     try:
         with pipeline_claim_lock(_runs_registry_path(project_root)):
             registry = _prune_stale_entries(_load_run_registry(project_root))
+            # AI: A verified decision checkpoint can outlive the dead-owner TTL.
+            if suspended:
+                _ = registry.setdefault(candidate, _RunEntry())
             entry = registry.get(candidate)
             if entry is None or _has_live_foreign_owner(entry):
                 return None
@@ -309,6 +322,14 @@ def _claim_run_id(project_root: Path, candidate: str) -> str | None:
     except (PipelineClaimLockTimeout, OSError) as exc:
         logger.warning("pipeline_handoff: run claim failed for %s: %s", candidate, exc)
         return None
+
+
+def bind_suspended(project_root: Path, owner: str) -> None:
+    """Only after verifying the workflow checkpoint under the publication lock."""
+    with _RESOLUTION_LOCK:
+        if _claim_run_id(project_root, owner, suspended=True) != owner:
+            raise ValueError("Cannot claim reviewed workflow")
+        os.environ[_PIPELINE_SESSION_ENV_KEY] = owner
 
 
 def _adopt_run_id(project_root: Path, candidate: str) -> str:

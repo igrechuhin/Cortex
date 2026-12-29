@@ -36,6 +36,7 @@ from cortex.core.context_logging import MCPContext, log_client
 from cortex.core.mcp_annotations import safe_write_annotations
 from cortex.core.mcp_stability import ensure_usage_context, mcp_tool_wrapper
 from cortex.core.models import OperationStatus
+from cortex.core.progress_types import report_structured_progress
 from cortex.core.quality_gate_config import configure_quality_gate
 from cortex.core.usage_context import get_or_resolve_project_root
 from cortex.server import mcp
@@ -58,7 +59,6 @@ from .pipeline_handoff_io import (
     op_read_task,
     op_rollback,
     op_snapshot,
-    op_status,
     op_write_commit_checks_config,
     op_write_result,
     op_write_task,
@@ -70,6 +70,7 @@ from .pipeline_handoff_rule_provenance import (
     dispatch as dispatch_rule_provenance,
 )
 from .pipeline_handoff_session import get_session_id
+from .pipeline_handoff_status import op_status
 from .pipeline_handoff_validation import validate_phase, validate_pipeline
 from .workflow_preview import route_passive
 
@@ -83,8 +84,10 @@ class PipelineHandoffOperation(StrEnum):
 
     PREVIEW = "preview"
     TIMELINE = "timeline"
+    QUEUE = "queue"
     DIAGNOSE = "diagnose"
     INIT = "init"
+    LOAD_DEPENDENCIES = "load_dependencies"
     CONFIGURE_QUALITY_GATE = "configure_quality_gate"
     CONTRACT = "contract"
     WRITE = "write"
@@ -100,6 +103,7 @@ class PipelineHandoffOperation(StrEnum):
     RESUME = "resume"
     INSPECT = "inspect"
     RERUN = "rerun"
+    DECISION = "decision"
     PREFERENCE_PAIRS = "preference_pairs"
     REPEATED_FAILURES = "repeated_failures"
     FITNESS_BY_TASK_TYPE = "fitness_by_task_type"
@@ -193,9 +197,9 @@ def _unknown_op_error(operation: str) -> str:
             "status": OperationStatus.ERROR.value,
             "error": (
                 f"Unknown operation '{operation}'. "
-                "Use: preview, init, configure_quality_gate, write, read, verify_result, replay_result, read_log, "
-                "status, mark_running, clear, "
-                "snapshot, rollback, resume, inspect, rerun, preference_pairs, repeated_failures, "
+                "Use: preview, queue, init, configure_quality_gate, write, read, verify_result, replay_result, read_log, "
+                "status, mark_running, load_dependencies, clear, "
+                "snapshot, rollback, resume, inspect, rerun, decision, preference_pairs, repeated_failures, "
                 "fitness_by_task_type, write_failure_evals, record_rule_provenance, "
                 "refresh_rule_matches, rule_evidence, pruning_candidates "
                 "(aliases: write_task, read_task, write_result, read_state)"
@@ -235,6 +239,18 @@ def _rollback_snapshot_id_required_error() -> str:
     )
 
 
+def _snapshot_payload(
+    operation: str, data: object, paths: list[str] | None, snapshot_id: str | None
+) -> object:
+    if data is not None:
+        return data
+    if operation == PipelineHandoffOperation.SNAPSHOT and paths is not None:
+        return {"paths": paths}
+    if operation == PipelineHandoffOperation.ROLLBACK and snapshot_id is not None:
+        return {"snapshot_id": snapshot_id}
+    return None
+
+
 def _extract_snapshot_paths(data_str: str | None) -> list[str]:
     if not data_str:
         return []
@@ -249,7 +265,8 @@ def _extract_snapshot_paths(data_str: str | None) -> list[str]:
     if not isinstance(paths, list):
         return []
     raw_paths = cast(list[object], paths)
-    return [path for path in raw_paths if isinstance(path, str) and path]
+    clean = [path for path in raw_paths if isinstance(path, str) and path]
+    return clean if len(clean) == len(raw_paths) else []
 
 
 def _extract_session_id(data_str: str | None) -> str | None:
@@ -276,6 +293,8 @@ def _extract_snapshot_id(data_str: str | None) -> str | None:
     if not isinstance(parsed, dict):
         return None
     parsed_dict = cast(dict[str, object], parsed)
+    if set(parsed_dict) != {"snapshot_id"}:
+        return None
     snapshot_id = parsed_dict.get("snapshot_id")
     return snapshot_id if isinstance(snapshot_id, str) and snapshot_id else None
 
@@ -290,17 +309,20 @@ def _dispatch_read(project_root: Path, pipeline: str, phase: str | None) -> str:
 
 
 def _dispatch_snapshot_or_rollback(
-    project_root: Path, operation: str, data_str: str | None
+    project_root: Path, operation: str, pipeline: str, data_str: str | None
 ) -> str:
-    if operation == PipelineHandoffOperation.SNAPSHOT.value:
-        snapshot_paths = _extract_snapshot_paths(data_str)
-        if not snapshot_paths:
-            return _snapshot_paths_required_error()
-        return op_snapshot(project_root, snapshot_paths)
-    snapshot_id = _extract_snapshot_id(data_str)
-    if snapshot_id is None:
-        return _rollback_snapshot_id_required_error()
-    return op_rollback(project_root, snapshot_id)
+    try:
+        if operation == PipelineHandoffOperation.SNAPSHOT.value:
+            snapshot_paths = _extract_snapshot_paths(data_str)
+            if not snapshot_paths:
+                return _snapshot_paths_required_error()
+            return op_snapshot(project_root, snapshot_paths, pipeline)
+        snapshot_id = _extract_snapshot_id(data_str)
+        if snapshot_id is None:
+            return _rollback_snapshot_id_required_error()
+        return op_rollback(project_root, snapshot_id, pipeline)
+    except (OSError, ValueError) as exc:
+        return json.dumps({"status": "error", "error": str(exc)})
 
 
 def _dispatch_simple_operation(
@@ -424,14 +446,17 @@ def _dispatch_phase_bound_operation(
     return None
 
 
-def _dispatch_query_operation(
-    project_root: Path,
-    operation: str,
-    pipeline: str,
-    data_str: str | None,
-    phase: str | None = None,
+def _dispatch_run_operation(
+    project_root: Path, operation: str, pipeline: str, data_str: str | None
 ) -> str | None:
-    """Try each non-phase-bound dispatcher in turn; None if none match."""
+    if operation == PipelineHandoffOperation.LOAD_DEPENDENCIES.value:
+        from .workflow_load import op_load_dependencies
+
+        return op_load_dependencies(project_root, pipeline, data_str)
+    if operation == PipelineHandoffOperation.DECISION.value:
+        from .workflow_decision import dispatch_decision
+
+        return dispatch_decision(project_root, pipeline, data_str)
     if operation == PipelineHandoffOperation.RERUN.value:
         from .workflow_rerun import rerun
 
@@ -448,6 +473,20 @@ def _dispatch_query_operation(
 
             return resume_exact(project_root, pipeline, parse_result_data(data_str))
         return op_resume(project_root, pipeline)
+    return None
+
+
+def _dispatch_query_operation(
+    project_root: Path,
+    operation: str,
+    pipeline: str,
+    data_str: str | None,
+    phase: str | None = None,
+) -> str | None:
+    """Try each non-phase-bound dispatcher in turn; None if none match."""
+    run_result = _dispatch_run_operation(project_root, operation, pipeline, data_str)
+    if run_result is not None:
+        return run_result
     if operation == PipelineHandoffOperation.CONFIGURE_QUALITY_GATE.value:
         return configure_quality_gate(project_root, data_str)
     for query_result in (
@@ -478,9 +517,8 @@ def _dispatch_sync(
         return _phase_required_error(operation)
     if operation == PipelineHandoffOperation.INIT.value:
         return op_init(project_root, pipeline, data_str)
-    resolved_phase = phase or ""
     phase_result = _dispatch_phase_bound_operation(
-        project_root, operation, pipeline, resolved_phase, data_str
+        project_root, operation, pipeline, phase or "", data_str
     )
     if phase_result is not None:
         return phase_result
@@ -495,8 +533,23 @@ def _dispatch_sync(
         PipelineHandoffOperation.SNAPSHOT.value,
         PipelineHandoffOperation.ROLLBACK.value,
     ):
-        return _dispatch_snapshot_or_rollback(project_root, operation, data_str)
+        return _dispatch_snapshot_or_rollback(
+            project_root, operation, pipeline, data_str
+        )
     return _unknown_op_error(operation)
+
+
+_EXPLICIT_ROUTES = frozenset(
+    {
+        "inspect",
+        "rerun",
+        "resume",
+        "rollback",
+        "snapshot",
+        "load_dependencies",
+        "decision",
+    }
+)
 
 
 def _resolve_dispatch_routing(
@@ -506,7 +559,7 @@ def _resolve_dispatch_routing(
     data_str: str | None,
 ) -> tuple[str, str, str | None, str | None] | str:
     routing, data_str = extract_routing_keys(data_str)
-    if operation in {"inspect", "rerun", "resume"} and routing:
+    if operation in _EXPLICIT_ROUTES and routing:
         return json.dumps({"status": "error", "error": "Unexpected recovery routing"})
     if operation in _PUBLICATION_OPERATIONS:
         # AI: an original write envelope is evidence, not permission to write.
@@ -540,7 +593,10 @@ async def _dispatch(
     operation, pipeline, phase, data_str = resolved
 
     # Validate tokens before any filesystem path construction.
-    pipeline_error = validate_pipeline(pipeline)
+    pipeline_error = validate_pipeline(
+        pipeline,
+        decision=operation == PipelineHandoffOperation.DECISION and phase is None,
+    )
     if pipeline_error is not None:
         return pipeline_error
     if phase is not None:
@@ -554,7 +610,9 @@ async def _dispatch(
     out = await asyncio.to_thread(
         _dispatch_sync, project_root, operation, pipeline, phase, data_str
     )
-    emit_pipeline_handoff_log(operation, pipeline, phase)
+    progress = emit_pipeline_handoff_log(operation, pipeline, phase, out)
+    if progress is not None:
+        await report_structured_progress(ctx, progress, 1, 1)
     return out
 
 
@@ -613,9 +671,9 @@ async def pipeline_handoff(
     RETURNS: JSON with {status, ...} for write ops; JSON file content for reads.
 
     Args:
-        operation: diagnose | preview | timeline | init | configure_quality_gate | contract | write | read | verify_result | replay_result
-            | read_log | status | mark_running
-            | clear | snapshot | rollback | inspect | resume | rerun | preference_pairs
+        operation: diagnose | preview | timeline | queue | init | configure_quality_gate | contract | write | read | verify_result | replay_result
+            | read_log | status | mark_running | load_dependencies
+            | clear | snapshot | rollback | inspect | resume | rerun | decision | preference_pairs
             | repeated_failures | fitness_by_task_type | write_failure_evals
             | record_rule_provenance | refresh_rule_matches | rule_evidence
             | pruning_candidates
@@ -626,11 +684,25 @@ async def pipeline_handoff(
             preview: pipeline="implement" (optional data.skips slug-to-reason map)
             or "commit" (data.scope staged, all or paths with data.paths).
             Read-only decisions and text before initialization. Grants no authority.
+            queue: read authorized operator reviews. Use data.search, limit and cursor,
+            or the exact project, item_id and revision for one item.
             timeline: passive attempts for this pipeline or data.run_id, with text.
             Use data.view="stream" and return data.cursor to follow live events.
             Use data.view="tools" and data.attempt_id for redacted call details.
+            load_dependencies: data={run_id, dependencies} registers scoped host
+            reads before work. Each entry has origin, path and optional digest, children.
             inspect: data={run_id} reads an execution without claiming it.
             rerun: data={run_id,scope,approval_id} needs trusted host authorization.
+            decision: data.command controls a durable review under data.subject.
+            Use create with inputs, then submit, status or consume with request_id.
+            Refresh stale evidence with refresh, or revise after a consumed revision.
+            Use respond with queue project, item_id, request_id and revision
+            to import a protected answer on the item's pipeline.
+            Private feedback needs an authenticated, authorized reader.
+            Use wait with a run ID, scope, inputs and the approved and revision phases.
+            Use continue, replace or resubmit with run_id and request_id. Dispatch
+            once when dispatched=true. Reconcile missing effects before retrying.
+            Only protected host attestations supply an answer. No action is executed.
             init: data.workflow may declare sources, retry_limit and timeout_seconds.
             mark_running: optional worker_pid and initially absent local create_path.
             resume: optional data={run_id} pins the exact original execution.
@@ -673,29 +745,24 @@ async def pipeline_handoff(
             paths and error messages verbatim.
         paths: Paths to snapshot for operation="snapshot". Can be passed via
             this argument or via data={"paths":[...]} for arg-stripping clients.
-        snapshot_id: Snapshot id for operation="rollback". Can be passed via
+        snapshot_id: Use with explicit preview to inspect rollback without writing.
+            For operation="rollback", pass the same id via
             this argument or via data={"snapshot_id":"..."}.
         ctx: MCP context (auto-provided).
     """
     await log_client(
         ctx,
         "debug",
-        f"pipeline_handoff({operation}/{pipeline}/{phase})",
+        "pipeline_handoff: dispatch",
         logger_name=__name__,
     )
-    payload = data
-    if (
-        operation == PipelineHandoffOperation.SNAPSHOT.value
-        and payload is None
-        and paths is not None
+    if operation == PipelineHandoffOperation.ROLLBACK and (
+        paths is not None
+        or phase is not None
+        or (snapshot_id is not None and data is not None)
     ):
-        payload = {"paths": paths}
-    if (
-        operation == PipelineHandoffOperation.ROLLBACK.value
-        and payload is None
-        and snapshot_id is not None
-    ):
-        payload = {"snapshot_id": snapshot_id}
+        return json.dumps({"status": "error", "error": "Ambiguous rollback request"})
+    payload = _snapshot_payload(operation, data, paths, snapshot_id)
     return await _dispatch(
         operation, pipeline, phase, payload, ctx
     )  # data coerced inside _dispatch

@@ -8,6 +8,14 @@ class PhaseStatus(StrEnum):
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+    WAITING = "waiting_for_decision"
+    REVISION = "revision_requested"
+    REJECTED = "rejected"
+
+
+DECISION_STATES = frozenset(
+    {PhaseStatus.WAITING, PhaseStatus.REVISION, PhaseStatus.REJECTED}
+)
 
 
 SUCCESS_ALIASES = frozenset(

@@ -10,6 +10,7 @@ from typing import cast
 
 from cortex.core.icon_helpers import create_emoji_icon
 from cortex.core.models import JsonValue, ModelDict
+from cortex.core.workflow_entries import WORKFLOWS
 from cortex.server import mcp
 from cortex.tools.synapse.prompts_content import (
     DEFAULT_PROMPT_ICON,
@@ -136,7 +137,7 @@ def process_prompt_info(
     filename = prompt_info.get("file")
     if not isinstance(filename, str):
         return 0
-    native_files = ("plan.md", "do-loop.md", "review.md", "commit.md")
+    native_files = WORKFLOWS.values()
     if os.environ.get("CORTEX_NATIVE_WORKFLOWS") == "1" and filename in native_files:
         return 0
     # AI: init-wiki is registered lazily when the wiki scaffold exists but has no

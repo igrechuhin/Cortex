@@ -1,5 +1,6 @@
 """Unit tests for context_logging module."""
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import anyio
@@ -142,20 +143,37 @@ async def test_report_progress_safe_swallows_oserror_broken_pipe() -> None:
 
 
 @pytest.mark.asyncio
-async def test_log_client_re_raises_non_connection_error() -> None:
-    """When ctx.log raises a non-connection error, log_client re-raises it."""
+@pytest.mark.parametrize(
+    "failure", [ValueError("private-value"), RuntimeError("private-value")]
+)
+async def test_optional_notifications_redact_delivery_failures(
+    failure: Exception,
+) -> None:
     ctx = AsyncMock()
-    test_error = ValueError("Test error")
-    ctx.log = AsyncMock(side_effect=test_error)
-    with pytest.raises(ValueError, match="Test error"):
-        await log_client(ctx, "info", "msg")
+    ctx.log.side_effect = ctx.report_progress.side_effect = failure
+
+    with patch(f"{_CONTEXT_LOGGING_LOGGER}.logger") as diagnostics:
+        await log_client(ctx, "info", "message")
+        await report_progress_safe(ctx, 50, 100)
+
+    assert diagnostics.debug.call_count == 2
+    assert "private-value" not in str(diagnostics.mock_calls)
 
 
 @pytest.mark.asyncio
-async def test_report_progress_safe_re_raises_non_connection_error() -> None:
-    """When ctx.report_progress raises a non-connection error, report_progress_safe re-raises it."""
+async def test_slow_notifications_are_bounded() -> None:
     ctx = AsyncMock()
-    test_error = RuntimeError("Test error")
-    ctx.report_progress = AsyncMock(side_effect=test_error)
-    with pytest.raises(RuntimeError, match="Test error"):
-        await report_progress_safe(ctx, 50, 100)
+    stopped = asyncio.Event()
+
+    async def blocked(*args: object, **kwargs: object) -> None:
+        try:
+            _ = await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    ctx.report_progress.side_effect = blocked
+    with patch(f"{_CONTEXT_LOGGING_LOGGER}._DELIVERY_SECONDS", 0.01):
+        await asyncio.wait_for(report_progress_safe(ctx, 1), timeout=1)
+
+    assert stopped.is_set()
+    ctx.report_progress.assert_awaited_once()
