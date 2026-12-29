@@ -16,6 +16,15 @@ Cleared inherited workflow settings in the shared test fixture so source tests u
 
 - ✅ **Cortex onboarding and workflow review [../reviews/review-cortex-onboarding-and-workflow-review-2026-12-29.md]** - COMPLETE (2026-12-29) - [Cortex onboarding and workflow review](../reviews/review-cortex-onboarding-and-workflow-review-2026-12-29.md) — Review report for Cortex onboarding and workflow review (2026-12-29); key findings summarized.
 
+- ✅ **Synapse research and operational presentation checks [../analyses/analysis-synapse-research-and-operational-presentation-checks-2026-12-29.md]** - COMPLETE (2026-12-29) - [Synapse research and operational presentation checks](../analyses/analysis-synapse-research-and-operational-presentation-checks-2026-12-29.md) — Session analysis for Synapse research and operational presentation checks (2026-12-29); decisions and follow-ups recorded.
+
+- ✅ **Adapt Demolab evidence research and operational presentation guidance (PARTIAL)** - COMPLETE (2026-12-29) - <!-- memory_type: status -->
+Added three task-scoped Synapse rules, verified local selection and the Val-only chart, and measured a mobile visibility gap on the read-only dashboard. Publication and fresh startup checks remain open. Full gate passed 10,149 tests with four skipped and 92.22% coverage. [Evidence](../analyses/analysis-synapse-research-and-operational-presentation-checks-2026-12-29.md).
+
+- ✅ **Synapse delivery and BackupHub preview [../analyses/analysis-synapse-delivery-and-backuphub-preview-2026-12-29.md]** - COMPLETE (2026-12-29) - [Synapse delivery and BackupHub preview](../analyses/analysis-synapse-delivery-and-backuphub-preview-2026-12-29.md) — Session analysis for Synapse delivery and BackupHub preview (2026-12-29); decisions and follow-ups recorded.
+
+- ✅ **Adapt Demolab evidence research and operational presentation guidance** - COMPLETE (2026-12-29) - Published three task-scoped rules in Synapse 0639ccf and verified their content in Cortex and TradeWing. The Val-only chart matched all five values. The operator accepted the browser-only dashboard preview. The live mobile page still requires scrolling for source status and a maintenance warning. Cortex staged only the Synapse reference after startup verification. Full gate passed 10,149 tests, four skipped, with 92.22% coverage. All 12 focused tests passed after publication. [Delivery and live gap](../analyses/analysis-synapse-delivery-and-backuphub-preview-2026-12-29.md).
+
 ## Completed Work (2026-12-28)
 
 - ✅ **Protect workflow file rollback from conflicting edits** - COMPLETE (2026-12-28) - Added a read-only preview and journaled rollback for verified workflow writes. Git conflicts and unowned edits stop restoration. Covered interrupted creation and access-time changes in review. The full gate passed with 91.81% global and 98.19% changed-line coverage.
