@@ -5,8 +5,8 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
-from cortex.retrieval.bm25 import rank
 from cortex.retrieval.chunker import TextChunk, chunk_markdown
+from cortex.retrieval.technical_aliases import rank_project_memory
 from cortex.tools.artifacts.artifact_types import get_artifact_directories
 
 _SEARCH_DIRS = (
@@ -86,7 +86,7 @@ class MemoryBankSearcher:
             chunks.extend(chunk_markdown(text, source=source))
         if not chunks:
             return []
-        ranked = rank(query, [c.text for c in chunks], top_k=top_k)
+        ranked = rank_project_memory(query, [c.text for c in chunks], top_k=top_k)
         results = [
             SearchResult(
                 text=chunks[idx].text,

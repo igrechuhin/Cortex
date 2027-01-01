@@ -157,6 +157,8 @@ def _validate_manage_file_input_limits(
 
 
 def _resolve_manage_file_name(parsed_op: FileOperation, file_name: str | None) -> str:
+    if parsed_op == FileOperation.PROMPT_CAPSULE:
+        return "_prompt_capsule"
     if parsed_op == FileOperation.MIGRATE_ARTIFACTS:
         return "_artifact_migration"
     if parsed_op in GOAL_FILE_OPERATIONS:
@@ -364,6 +366,8 @@ def _validate_and_get_path(
 async def _execute_scoped_file_operation(
     root: Path, operation: FileOperation, content: str | None
 ) -> str:
+    if operation == FileOperation.PROMPT_CAPSULE:
+        return await _prompt_capsule(root, content)
     from cortex.tools.files.workflow_schema_file_ops import (
         execute_workflow_schema_operation,
     )
@@ -383,7 +387,7 @@ async def _execute_artifact_migration(root: Path, content: str | None) -> str:
 # fmt: off
 async def execute_file_operation(root: Path, file_name: str, operation: FileOperation, content: str | None, include_metadata: bool, change_description: str | None, sections: list[str] | None, version: int | None = None, skip_classification: bool = False) -> str:
 # fmt: on
-    if operation in SCHEMA_FILE_OPERATIONS:
+    if operation in SCHEMA_FILE_OPERATIONS or operation == FileOperation.PROMPT_CAPSULE:
         return await _execute_scoped_file_operation(root, operation, content)
     if _is_plan_draft_file_operation(operation):
         return execute_plan_draft_operation(root, operation, content)
@@ -771,6 +775,22 @@ def _memory_timeline(root: Path, content: str | None) -> str:
     payload = _parse_json_content(content)
     input_data = MemoryTimelineInput.model_validate(payload or {})
     result = memory_timeline_handle(input_data, root)
+    return result.model_dump_json(indent=2)
+
+
+async def _prompt_capsule(root: Path, content: str | None) -> str:
+    """Read a bounded project capsule without changing any project memory."""
+    import asyncio
+
+    from pydantic import ValidationError
+
+    from cortex.tools.context.prompt_capsule import CapsuleRequest, build_prompt_capsule
+
+    try:
+        request = CapsuleRequest.model_validate_json(content or "{}")
+    except ValidationError:
+        return json.dumps(error_response(error="invalid prompt_capsule options"), indent=2)
+    result = await asyncio.to_thread(build_prompt_capsule, root, request.char_budget)
     return result.model_dump_json(indent=2)
 
 

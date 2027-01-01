@@ -67,6 +67,7 @@ class FileOperation(str, Enum):
     MEMORY_TIMELINE = "memory_timeline"
     READ_BY_TYPE = "read_by_type"
     SEARCH = "search"
+    PROMPT_CAPSULE = "prompt_capsule"
 
 
 def parse_file_operation(value: str | None) -> FileOperation | None:
@@ -232,6 +233,7 @@ def validate_manage_file_operation(
     if not file_name and parsed_op not in {
         FileOperation.FILE_ARTIFACT,
         FileOperation.MIGRATE_ARTIFACTS,
+        FileOperation.PROMPT_CAPSULE,
     }:
         return (None, build_missing_parameters_error(["file_name"]))
     if parsed_op == FileOperation.ROLLBACK and version is None:

@@ -3,6 +3,14 @@
 
 **This file records completed work only.** For current status and upcoming work see [roadmap.md](roadmap.md).
 
+## Completed Work (2027-01-01)
+
+- ✅ **Expose deterministic project prompt capsules** - COMPLETE (2027-01-01) - Full Cortex Phase A 116e6d7cfc42: 10156 passed, no errors; seven focused tests pass. Two fresh process results identical, dirty source omitted; median 46.821% static context reduction on 12 fixed tasks, all 24 literal checks retained. No model quality, actual token cost, or provider cache claim; feature opt-in only.
+
+- ✅ **Preserve temporal validity of reviewed project decisions** - COMPLETE (2027-01-01) - Reviewed validity, recurrence, conflicts, migration and rebuild verified. Full Cortex 10,166 passed, four skipped; 18 focused cases and 98.56% changed-line coverage. No default reviewed document or external dependency.
+
+- ✅ **Qualify semantic hybrid retrieval for project memory** - COMPLETE (2027-01-01) - Offline model experiment measured but not integrated; owner requires model-free runtime. Lightweight lexical query expansion improved original paraphrase Recall@5 from 30% to 60%, additional Russian phrasings from 10% to 30%; exact 85% unchanged, MRR increased. 67 focused tests pass. Full ordered publication gate follows.
+
 ## Completed Work (2026-12-29)
 
 - ✅ **Suspend and resume workflows at operator decisions** - COMPLETE (2026-12-29) - Added durable workflow waits with paused execution budgets, absolute deadlines, verified branch selection and nested recovery. Three MCP processes confirmed one continuation per run. Full gate passed 10,038 tests with four skipped, 92.11% overall and 460 of 474 changed lines covered.

@@ -1316,6 +1316,8 @@ The target and operation are optional.
   - `"metadata"` - Return metadata only (no file content).
   - `"rollback"` - Restore file from version snapshot (requires `version`).
   - `"patch_document"` - Hash-guarded repair of an existing authored document.
+  - `"prompt_capsule"` - Read a compact, reviewed project context projection (no file name).
+  - `"search"` - Rank project memory passages with local BM25 (no file name).
 
 **Optional Parameters:**
 
@@ -1343,6 +1345,56 @@ The target and operation are optional.
   symlink indirection, traversal, mutation during read) fail closed with a
   typed `error` code and return no content. See
   [Canonical cross-worktree reads](#canonical-cross-worktree-reads).
+
+**Local project memory search:**
+
+Call `manage_file(operation="search")` with JSON `content` containing
+`{"query":"...","top_k":10}`. The search and L3 use the same deterministic
+technical query expansion for Russian terms, retaining the original query and
+exact code identifiers. There is no model, added dependency, cache or network
+call. See [retrieval evaluation](../development/project-memory-retrieval-evaluation.md).
+
+**Project prompt capsule (opt-in):**
+
+Call `manage_file(operation="prompt_capsule")` to read the stable project
+context selected by a reviewed `.cortex/config/prompt-capsules.json` manifest.
+For example:
+
+```json
+{
+  "slots": [
+    {
+      "slot": "constraints",
+      "path": "AGENTS.md",
+      "section": "## Safety (non-negotiable)"
+    }
+  ]
+}
+```
+
+Slots are emitted in fixed order: identity, preferences, constraints,
+principles, current-state, decisions, open-questions. A slot has exactly one
+reference to an explicit Markdown heading from an approved project document:
+root `AGENTS.md` or `CLAUDE.md`, a direct Memory Bank Markdown file, or a wiki
+decision. The manifest and selected source must match their committed Git
+bytes. A missing, uncommitted, ambiguous or changed source is omitted with a
+reason, not silently replaced or inferred. Sources carry relative path,
+section and exact source SHA-256. A repeated slot is a conflict.
+
+Optional JSON `content` accepts `char_budget` (1–12,000, default 12,000).
+The result includes `text`, its SHA-256 `digest`, token count, `sources`,
+`omissions`, and `complete`/`populated`. Token counting uses the normal Cortex
+counter (estimated when an exact encoder is unavailable). Entire slots are
+omitted if they do not fit; no partial slot is returned. When a required slot
+is omitted, load the corresponding reviewed source or existing task-scoped
+context. The capsule does not replace dynamic task context, instructions,
+authorization or quality gates. Do not publish a manifest containing private
+or unreviewed data. A caller may cache the unchanged `text`, but Cortex does
+not control the model provider's prompt cache.
+
+See the [static evaluation](../development/prompt-capsule-evaluation.md) for
+the measured context size and known limits.
+
 **Guarded existing-document repair:**
 
 Use `operation="patch_document"` only for an operator-approved literal repair.
@@ -4415,6 +4467,16 @@ All tools follow consistent error handling:
 - `GitConflictError` - Git operation conflict
 
 ---
+
+## Reviewed project decision history
+
+Use the existing `manage_file(operation="memory_timeline")` operation with
+`content` containing a JSON object such as
+`{"subject":"example","category":"decision","as_of":"2026-02-01"}`.
+The [reviewed decision source and validity rules](../development/reviewed-temporal-decisions.md)
+define the explicit Git-backed history and explain `review_issues`.
+Reviewed records expose `record_id`, `source_sha256`, and `recorded_on`.
+Legacy status/dependency observations remain distinct.
 
 ## See Also
 

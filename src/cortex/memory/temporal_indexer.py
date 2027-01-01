@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from cortex.core.constants import MemoryBankFile
+from cortex.memory.reviewed_temporal import REVIEWED_DOCUMENT, refresh_reviewed_temporal
 from cortex.memory.temporal_store import (
     TemporalFact,
     TemporalFactCategory,
@@ -53,10 +54,15 @@ class TemporalIndexer:
         files = list((self._project_root / ".cortex" / "memory-bank").glob("*.md"))
         counts: dict[str, int] = {}
         for file_path in sorted(files):
-            counts[file_path.name] = self.index_file(file_path)
+            if file_path.name != Path(REVIEWED_DOCUMENT).name:
+                counts[file_path.name] = self.index_file(file_path)
+        _ = refresh_reviewed_temporal(self._project_root, self._store)
         return counts
 
     def index_file(self, file_path: Path) -> int:
+        if file_path == self._project_root / REVIEWED_DOCUMENT:
+            _ = refresh_reviewed_temporal(self._project_root, self._store)
+            return 0
         if not file_path.exists():
             return 0
         content = file_path.read_text(encoding="utf-8")
@@ -75,7 +81,10 @@ class TemporalIndexer:
         return [
             fact
             for fact in open_facts
-            if fact.predicate == new_fact.predicate and fact.object != new_fact.object
+            if new_fact.category != TemporalFactCategory.DEPENDENCY
+            and fact.category == new_fact.category
+            and fact.predicate == new_fact.predicate
+            and fact.object != new_fact.object
         ]
 
     def _extract_facts(self, file_path: Path, content: str) -> list[TemporalFact]:

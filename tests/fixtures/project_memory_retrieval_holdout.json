@@ -1,0 +1,141 @@
+{
+  "projects": {
+    "Cortex": {
+      "revision": "367b9ef1aee81a1c34f41d2e834be0723479266f",
+      "documents": [
+        {
+          "path": ".cortex/plans/archive/Other/enforce-test-process-deadlines-during-streaming-output.md",
+          "sha256": "cc90ad668313fde651656253bc0c4ebb39eb0246184c7aa94661ec37efea5eb7"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/guard-cortex-output-and-progress-boundaries.md",
+          "sha256": "b7073a8c5a0caa010bb8307748ec018e2c9f0bed971634b81cf728931c8c8dd6"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/protect-workflow-file-rollback-from-conflicting-edits.md",
+          "sha256": "c02fe978e5ceac365bde4b1a25d13859fbcdb03806e5a7095580635612ce9fd0"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/prune-dead-tools-reduce-token-bloat.md",
+          "sha256": "635dc993923824ef7baa96aaa34256d41d09a18a2b6475fb3ac7d52dfb8b1008"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/revision-bound-plan-scoped-context.md",
+          "sha256": "65655c7e2f590509284c2a017606406a17923fe1b2aadc8024c8c968be5ec959"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/suspend-and-resume-workflows-at-operator-decisions.md",
+          "sha256": "db1d8677992c97e91e3035ce7277a67f898aca7d157a81898e82cbf83f7ada95"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/track-loaded-workflow-dependencies-across-resume.md",
+          "sha256": "5016d5b08da6bfbdbd933351cdced517b8890abd3a722d92299b427d05145355"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/unify-the-operator-decision-queue-in-cortex.md",
+          "sha256": "f7a3fb7cfa7ffcddcc4730c8d215fe546c6eb0d456622eff55c0a0d104c0b47b"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/update-cortex-automatically-from-git-main.md",
+          "sha256": "40e85e185de72d9d6d05c180d59fd81ab099214728d8180c40a62ad7ce67897b"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/verify-cortex-plugin-packages-against-the-running-server.md",
+          "sha256": "d3271520a1ea4ee75088dfa8a0560be5aa03ee024fcb27cb67b850f0c5fdee2b"
+        }
+      ],
+      "queries": [
+        {
+          "query": "Сколько ждать зависшего тестового процесса при открытом потоке вывода",
+          "group": "holdout-ru",
+          "path": ".cortex/plans/archive/Other/enforce-test-process-deadlines-during-streaming-output.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Как изолировать сообщения прогресса от ответа сервера MCP",
+          "group": "holdout-ru",
+          "path": ".cortex/plans/archive/Other/guard-cortex-output-and-progress-boundaries.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Откат изменений после конфликта с правками пользователя",
+          "group": "holdout-ru",
+          "path": ".cortex/plans/archive/Other/protect-workflow-file-rollback-from-conflicting-edits.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Уменьшить стартовый контекст удалением редко используемых операций",
+          "group": "holdout-ru",
+          "path": ".cortex/plans/archive/Other/prune-dead-tools-reduce-token-bloat.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Проверка свежести контекста плана при изменении исходных файлов",
+          "group": "holdout-ru",
+          "path": ".cortex/plans/archive/Other/revision-bound-plan-scoped-context.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Приостановка процесса до решения оператора и продолжение без повтора",
+          "group": "holdout-ru",
+          "path": ".cortex/plans/archive/Other/suspend-and-resume-workflows-at-operator-decisions.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Проверить версии реально загруженных зависимостей при восстановлении процесса",
+          "group": "holdout-ru",
+          "path": ".cortex/plans/archive/Other/track-loaded-workflow-dependencies-across-resume.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Единая очередь запросов на разрешение действий оператора",
+          "group": "holdout-ru",
+          "path": ".cortex/plans/archive/Other/unify-the-operator-decision-queue-in-cortex.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Проверка версии установленного пакета и активация обновления из Git",
+          "group": "holdout-ru",
+          "path": ".cortex/plans/archive/Other/update-cortex-automatically-from-git-main.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Подтвердить соответствие пакета плагина запущенному серверу",
+          "group": "holdout-ru",
+          "path": ".cortex/plans/archive/Other/verify-cortex-plugin-packages-against-the-running-server.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        }
+      ]
+    }
+  }
+}

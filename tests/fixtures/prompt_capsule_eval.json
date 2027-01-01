@@ -1,0 +1,103 @@
+{
+  "revisions": {
+    "Cortex": "367b9ef1"
+  },
+  "manifests": {
+    "Cortex": [
+      {
+        "slot": "identity",
+        "path": ".cortex/memory-bank/systemPatterns.md",
+        "section": "## Architecture"
+      },
+      {
+        "slot": "preferences",
+        "path": "AGENTS.md",
+        "section": "## Learned User Preferences"
+      },
+      {
+        "slot": "constraints",
+        "path": "AGENTS.md",
+        "section": "## Safety (non-negotiable)"
+      },
+      {
+        "slot": "principles",
+        "path": "AGENTS.md",
+        "section": "## Use Cortex MCP (MANDATORY)"
+      },
+      {
+        "slot": "decisions",
+        "path": "AGENTS.md",
+        "section": "## Type Annotations and Data Modeling"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "repo": "Cortex",
+      "task": "Register an improvement plan without implementing it",
+      "files": [
+        "AGENTS.md"
+      ],
+      "required": [
+        "add it to the plan and do not implement immediately",
+        "Use **Cortex MCP**"
+      ]
+    },
+    {
+      "repo": "Cortex",
+      "task": "Review a new MCP tool proposal",
+      "files": [
+        "AGENTS.md"
+      ],
+      "required": [
+        "prefer consolidation and removal of redundant or poorly used tools",
+        "tool count should decrease"
+      ]
+    },
+    {
+      "repo": "Cortex",
+      "task": "Implement a typed context model",
+      "files": [
+        "AGENTS.md"
+      ],
+      "required": [
+        "`Any` type is forbidden",
+        "internal Pydantic models must use enums"
+      ]
+    },
+    {
+      "repo": "Cortex",
+      "task": "Prepare a commit on a dirty checkout",
+      "files": [
+        "AGENTS.md"
+      ],
+      "required": [
+        "No destructive git",
+        "no commits/pushes without explicit user request"
+      ]
+    },
+    {
+      "repo": "Cortex",
+      "task": "Resolve a failure of the quality gate",
+      "files": [
+        "AGENTS.md"
+      ],
+      "required": [
+        "When tests, typecheck, or CI are not green",
+        "focus on restoring a fully green state"
+      ]
+    },
+    {
+      "repo": "Cortex",
+      "task": "Review Cortex architecture ownership",
+      "files": [
+        "AGENTS.md",
+        ".cortex/memory-bank/systemPatterns.md"
+      ],
+      "required": [
+        "Git-tracked files and metadata indexes",
+        "Manager Initialization"
+      ]
+    }
+  ]
+}

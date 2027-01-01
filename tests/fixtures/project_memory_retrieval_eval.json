@@ -1,0 +1,231 @@
+{
+  "projects": {
+    "Cortex": {
+      "revision": "367b9ef1aee81a1c34f41d2e834be0723479266f",
+      "documents": [
+        {
+          "path": ".cortex/plans/archive/Other/enforce-test-process-deadlines-during-streaming-output.md",
+          "sha256": "cc90ad668313fde651656253bc0c4ebb39eb0246184c7aa94661ec37efea5eb7"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/guard-cortex-output-and-progress-boundaries.md",
+          "sha256": "b7073a8c5a0caa010bb8307748ec018e2c9f0bed971634b81cf728931c8c8dd6"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/protect-workflow-file-rollback-from-conflicting-edits.md",
+          "sha256": "c02fe978e5ceac365bde4b1a25d13859fbcdb03806e5a7095580635612ce9fd0"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/prune-dead-tools-reduce-token-bloat.md",
+          "sha256": "635dc993923824ef7baa96aaa34256d41d09a18a2b6475fb3ac7d52dfb8b1008"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/revision-bound-plan-scoped-context.md",
+          "sha256": "65655c7e2f590509284c2a017606406a17923fe1b2aadc8024c8c968be5ec959"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/suspend-and-resume-workflows-at-operator-decisions.md",
+          "sha256": "db1d8677992c97e91e3035ce7277a67f898aca7d157a81898e82cbf83f7ada95"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/track-loaded-workflow-dependencies-across-resume.md",
+          "sha256": "5016d5b08da6bfbdbd933351cdced517b8890abd3a722d92299b427d05145355"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/unify-the-operator-decision-queue-in-cortex.md",
+          "sha256": "f7a3fb7cfa7ffcddcc4730c8d215fe546c6eb0d456622eff55c0a0d104c0b47b"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/update-cortex-automatically-from-git-main.md",
+          "sha256": "40e85e185de72d9d6d05c180d59fd81ab099214728d8180c40a62ad7ce67897b"
+        },
+        {
+          "path": ".cortex/plans/archive/Other/verify-cortex-plugin-packages-against-the-running-server.md",
+          "sha256": "d3271520a1ea4ee75088dfa8a0560be5aa03ee024fcb27cb67b850f0c5fdee2b"
+        }
+      ],
+      "queries": [
+        {
+          "query": "_complete_streaming_test_run",
+          "group": "exact",
+          "path": ".cortex/plans/archive/Other/enforce-test-process-deadlines-during-streaming-output.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Process hangs when child never closes output pipe",
+          "group": "paraphrase-en",
+          "path": ".cortex/plans/archive/Other/enforce-test-process-deadlines-during-streaming-output.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "progress_types.py context_logging.py",
+          "group": "exact",
+          "path": ".cortex/plans/archive/Other/guard-cortex-output-and-progress-boundaries.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Не допускать смешивания служебных сообщений с протоколом инструмента",
+          "group": "paraphrase-ru",
+          "path": ".cortex/plans/archive/Other/guard-cortex-output-and-progress-boundaries.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "FileSnapshot.restore",
+          "group": "exact",
+          "path": ".cortex/plans/archive/Other/protect-workflow-file-rollback-from-conflicting-edits.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Вернуть файлы к прежнему состоянию, сохранив чужие правки",
+          "group": "paraphrase-ru",
+          "path": ".cortex/plans/archive/Other/protect-workflow-file-rollback-from-conflicting-edits.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "load_context_metadata_only run_docs_phase",
+          "group": "exact",
+          "path": ".cortex/plans/archive/Other/prune-dead-tools-reduce-token-bloat.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Remove rarely invoked operations and shrink startup overhead",
+          "group": "paraphrase-en",
+          "path": ".cortex/plans/archive/Other/prune-dead-tools-reduce-token-bloat.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "scoped_context.py session_goal_models.py",
+          "group": "exact",
+          "path": ".cortex/plans/archive/Other/revision-bound-plan-scoped-context.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Как заметить что источники инструкций изменились после формирования пакета",
+          "group": "paraphrase-ru",
+          "path": ".cortex/plans/archive/Other/revision-bound-plan-scoped-context.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "cb24ab6",
+          "group": "exact",
+          "path": ".cortex/plans/archive/Other/suspend-and-resume-workflows-at-operator-decisions.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Продолжить прерванную задачу после ответа человека без повторного исполнения",
+          "group": "paraphrase-ru",
+          "path": ".cortex/plans/archive/Other/suspend-and-resume-workflows-at-operator-decisions.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "WorkflowIdentity._workflow_sources",
+          "group": "exact",
+          "path": ".cortex/plans/archive/Other/track-loaded-workflow-dependencies-across-resume.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Verify actual indirect inputs when resuming an interrupted run",
+          "group": "paraphrase-en",
+          "path": ".cortex/plans/archive/Other/track-loaded-workflow-dependencies-across-resume.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "operator decision queue",
+          "group": "exact",
+          "path": ".cortex/plans/archive/Other/unify-the-operator-decision-queue-in-cortex.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Список всех решений, которые мешают агентам продолжать независимую работу",
+          "group": "paraphrase-ru",
+          "path": ".cortex/plans/archive/Other/unify-the-operator-decision-queue-in-cortex.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "update Cortex automatically from Git main",
+          "group": "exact",
+          "path": ".cortex/plans/archive/Other/update-cortex-automatically-from-git-main.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Automatically activate a verified newer installed build, not just update the files",
+          "group": "paraphrase-en",
+          "path": ".cortex/plans/archive/Other/update-cortex-automatically-from-git-main.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "runtime_capabilities.py workflow_preview.py",
+          "group": "exact",
+          "path": ".cortex/plans/archive/Other/verify-cortex-plugin-packages-against-the-running-server.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        },
+        {
+          "query": "Проверить что запущен именно тот пакет плагина который ожидался",
+          "group": "paraphrase-ru",
+          "path": ".cortex/plans/archive/Other/verify-cortex-plugin-packages-against-the-running-server.md",
+          "headings": [
+            "Goal",
+            "Context"
+          ]
+        }
+      ]
+    }
+  }
+}

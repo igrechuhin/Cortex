@@ -148,6 +148,8 @@ async def manage_file(
       parent/child heading paths). With no arguments, read activeContext.md or
       the session-configured file. `source="canonical"` only supports reads of
       approved Memory Bank files or closed reports from the canonical checkout.
+    - `prompt_capsule` reads an optional reviewed project startup projection.
+      Pass optional JSON `content` with `char_budget`. No file_name is needed.
     - `metadata` returns metadata without loading file content. `write` requires
       Markdown `content` and an existing file. `rollback` requires a `version`.
     - `list_drafts` and `discard_draft` operate on `.cortex/plans/draft-*.md`.

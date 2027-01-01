@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cortex.core.path_resolver import CortexResourceType, get_cortex_path
-from cortex.retrieval.bm25 import rank
+from cortex.retrieval.technical_aliases import rank_project_memory
 from cortex.tools.artifacts.artifact_types import get_artifact_directories
 from cortex.tools.context.layers import ContextLayer, LayerResult
 
@@ -66,7 +66,7 @@ def _collect_ranked_matches(project_root: Path, query: str) -> list[_ParagraphMa
             all_paragraphs.append((source, start_line, end_line, paragraph))
     if not all_paragraphs:
         return []
-    ranked = rank(query, [p[3] for p in all_paragraphs])
+    ranked = rank_project_memory(query, [p[3] for p in all_paragraphs])
     return [
         _ParagraphMatch(
             score=score,

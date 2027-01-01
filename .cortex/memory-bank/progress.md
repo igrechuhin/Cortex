@@ -1,6 +1,12 @@
 <!-- memory_type: milestone -->
 # Progress Log
 
+## 2027-01-01
+
+- Prompt Capsules: verified full Cortex, deterministic source projection, median 46.8% static context reduction with all 24 frozen literal requirements. Opt-in only.
+- Reviewed temporal decisions follow explicit committed dates; A-B-A, source provenance and legacy migration verified with 18 targeted cases.
+- Implemented deterministic query expansion for memory search and L3 using explicit technical vocabulary. No models, extra dependencies or heavy data. Both frozen benchmarks meet improvement threshold.
+
 ## 2026-12-29
 
 - **Suspend and resume workflows at operator decisions** - COMPLETE. Added durable workflow waits with paused execution budgets, absolute deadlines, verified branch selection and nested recovery. Three MCP processes confirmed one continuation per run. Full gate passed 10,038 tests with four skipped, 92.11% overall and 460 of 474 changed lines covered.
